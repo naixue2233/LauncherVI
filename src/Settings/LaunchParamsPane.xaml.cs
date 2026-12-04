@@ -155,7 +155,7 @@ public sealed partial class LaunchParamsPane : UserControl
             var toggle = new CheckBox { IsChecked = entry.Enabled, MinWidth = 0 };
             var name = new TextBox { Text = entry.Name, IsReadOnly = true };
             var value = new TextBox { Text = entry.Value };
-            var remove = new Button { Content = "\uE711", FontFamily = new FontFamily("Segoe Fluent Icons"), MinHeight = 30, Padding = new Thickness(8, 2, 8, 2) };
+            var remove = new Button { Content = "\uE711", FontFamily = new FontFamily("Segoe MDL2 Assets"), MinHeight = 30, Padding = new Thickness(8, 2, 8, 2) };
             toggle.Click += (_, _) =>
             {
                 entry.Enabled = toggle.IsChecked == true;
@@ -292,7 +292,7 @@ public sealed partial class LaunchParamsPane : UserControl
 
     private async Task EnsurePreviewCatalogAsync()
     {
-        _optionCatalog ??= LauncherRuntime.RepositoryCatalog;
+        _optionCatalog = LauncherRuntime.RepositoryCatalog ?? _optionCatalog;
         if (_fetchingPreviewCatalog || _optionCatalog is not null)
             return;
         _fetchingPreviewCatalog = true;
@@ -318,17 +318,28 @@ public sealed partial class LaunchParamsPane : UserControl
     {
         var settings = LauncherRuntime.Settings;
         string repo = settings.Ui.SelectedRepo;
+        if (repo == LauncherLocalRepository.Id)
+        {
+            string path = settings.Ui.CustomRepositoryExecutable;
+            PreviewValue.Text = LauncherLocalRepository.IsExecutable(path)
+                ? string.Join(Environment.NewLine,
+                    new[] { path }.Concat(settings.Ui.CustomRepositoryArguments))
+                : _loc("customRepositoryMissing");
+            PreviewStatus.Text = string.Empty;
+            return;
+        }
+
         var adapter = LauncherRuntime.AdapterFor(repo);
         var installed = LauncherRuntime.InstalledFor(repo);
-        _optionCatalog ??= LauncherRuntime.RepositoryCatalog;
-        var contractVersion = _optionCatalog?.Find(repo)?.Versions.FirstOrDefault(item =>
-            installed is not null && string.Equals(item.Name, installed.Version, StringComparison.OrdinalIgnoreCase))
-            ?? _optionCatalog?.Find(repo)?.Versions.FirstOrDefault();
+        _optionCatalog = LauncherRuntime.RepositoryCatalog ?? _optionCatalog;
+        var record = _optionCatalog?.Find(repo);
+        var contractVersion = installed is null ? null : record?.Versions.FirstOrDefault(item =>
+            string.Equals(item.Name, installed.Version, StringComparison.OrdinalIgnoreCase));
+        if (repo.Length > 0 && _optionCatalog is null)
+            _ = EnsurePreviewCatalogAsync();
 
-        if (repo.Length == 0 || (adapter is null && contractVersion is null))
+        if (repo.Length == 0 || (adapter is null && record is null))
         {
-            if (repo.Length > 0 && _optionCatalog is null)
-                _ = EnsurePreviewCatalogAsync();
             PreviewValue.Text = _loc("launchParamsPreviewNoRepo");
             PreviewStatus.Text = string.Empty;
             return;
@@ -389,7 +400,6 @@ public sealed partial class LaunchParamsPane : UserControl
             To = 1,
             Duration = TimeSpan.FromMilliseconds(230),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(fade, PaneBody);
         Storyboard.SetTargetProperty(fade, "Opacity");
@@ -399,7 +409,6 @@ public sealed partial class LaunchParamsPane : UserControl
             To = 0,
             Duration = TimeSpan.FromMilliseconds(290),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(move, PaneMotion);
         Storyboard.SetTargetProperty(move, "Y");
@@ -415,11 +424,13 @@ public sealed partial class LaunchParamsPane : UserControl
         var settings = LauncherRuntime.Settings;
         string repo = settings.Ui.SelectedRepo;
         bool hasRepo = repo.Length > 0;
-        RepositoryOptionsButton.IsEnabled = hasRepo;
+        bool local = repo == LauncherLocalRepository.Id;
+        bool hasLocalExecutable = local && LauncherLocalRepository.IsExecutable(settings.Ui.CustomRepositoryExecutable);
+        RepositoryOptionsButton.IsEnabled = local ? hasLocalExecutable : hasRepo;
         string version = settings.Ui.SelectedVersion;
-        RepositoryOptionsStatus.Text = hasRepo
-            ? (version.Length > 0 ? $"{repo} · {version}" : repo)
-            : _loc("repositoryOptionsNoRepo");
+        RepositoryOptionsStatus.Text = local
+            ? (hasLocalExecutable ? _loc("customRepositoryLocalMode") : _loc("customRepositoryMissing"))
+            : hasRepo ? (version.Length > 0 ? $"{repo} · {version}" : repo) : _loc("repositoryOptionsNoRepo");
     }
 
     private async void RepositoryOptions_Click(object sender, RoutedEventArgs args)
@@ -429,9 +440,32 @@ public sealed partial class LaunchParamsPane : UserControl
         if (repo.Length == 0 || _text is null || XamlRoot is not { } root)
             return;
 
+        var optionsTheme = LauncherDialogTheme.FromBrushes(
+            (Microsoft.UI.Xaml.Media.Brush)Resources["PaneCardBrush"],
+            (Microsoft.UI.Xaml.Media.Brush)Resources["PaneLineBrush"],
+            (Microsoft.UI.Xaml.Media.Brush)Resources["PaneTextBrush"],
+            (Microsoft.UI.Xaml.Media.Brush)Resources["PaneTextBrush"],
+            (Microsoft.UI.Xaml.Media.Brush)Resources["PaneMutedBrush"],
+            (Microsoft.UI.Xaml.Media.Brush)Resources["PaneAccentBrush"],
+            LauncherDialogTheme.RoundedFromResources());
+        if (repo == LauncherLocalRepository.Id)
+        {
+            var editor = RepositoryOptionDialog.CreateLocalArgumentsEditor(_text, optionsTheme,
+                settings.Ui.CustomRepositoryArguments, out var arguments);
+            var dialog = LauncherDialog.Create(root, optionsTheme, _loc("customRepositoryLocalMode"), editor,
+                primaryButtonText: _loc("customRepositoryUse"), closeButtonText: _loc("cancel"));
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                settings.Ui.CustomRepositoryArguments = LauncherLocalRepository.ParseArguments(arguments.Text);
+                LauncherRuntime.Save();
+                Refresh();
+            }
+            return;
+        }
+
         try
         {
-            _optionCatalog ??= LauncherRuntime.RepositoryCatalog;
+            _optionCatalog = LauncherRuntime.RepositoryCatalog ?? _optionCatalog;
             _optionCatalog ??= await new RepositoryDownloader(LauncherHttpAccess.Client)
                 .FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
             LauncherRuntime.RepositoryCatalog = _optionCatalog;
@@ -444,23 +478,18 @@ public sealed partial class LaunchParamsPane : UserControl
         }
 
         var record = _optionCatalog.Find(repo);
-        var version = record?.Versions.FirstOrDefault(item =>
-                          string.Equals(item.Name, settings.Ui.SelectedVersion, StringComparison.OrdinalIgnoreCase))
-                      ?? record?.Versions.FirstOrDefault();
+        string versionName = settings.Ui.SelectedVersion;
+        if (versionName.Length == 0)
+            versionName = LauncherRuntime.InstalledFor(repo)?.Version ?? string.Empty;
+        var version = versionName.Length > 0
+            ? record?.Versions.FirstOrDefault(item => string.Equals(item.Name, versionName, StringComparison.OrdinalIgnoreCase))
+            : record?.Versions.FirstOrDefault();
         if (version is null)
         {
             RepositoryOptionsStatus.Text = _loc("repositoryOptionsUnavailable");
             return;
         }
 
-        var optionsTheme = LauncherDialogTheme.FromBrushes(
-                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneCardBrush"],
-                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneLineBrush"],
-                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneTextBrush"],
-                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneTextBrush"],
-                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneMutedBrush"],
-                (Microsoft.UI.Xaml.Media.Brush)Resources["PaneAccentBrush"],
-                LauncherDialogTheme.RoundedFromResources());
         if (await RepositoryOptionDialog.ShowAsync(root, repo, version, _text, optionsTheme).ConfigureAwait(true))
             Refresh();
     }

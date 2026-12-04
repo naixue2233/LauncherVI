@@ -56,6 +56,7 @@ public sealed partial class MainWindow : Window
         RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
         // 目录刷新后记住的版本可能已经不存在，面板会清掉它；这里跟着把按钮与副标题重算一遍。
         RepositoryPickerPanel.SelectionAdjusted += (_, _) => RefreshSelectionAfterCatalog();
+        RepositoryPickerPanel.CustomRepositoryRequested += async (_, _) => await ConfigureCustomRepositoryAsync();
         RepositoryPicker.SelectionChanged += RepositoryPicker_SelectionChanged;
         // 面板与按钮的过渡都尊重系统“减少动画”设置。
         RepositoryPicker.ReduceMotion = _reduceMotion;

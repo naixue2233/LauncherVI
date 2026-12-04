@@ -55,19 +55,7 @@ public sealed partial class MainWindow
             RepositoryPickerPanel.AdoptSelection(priorId ?? string.Empty, priorVersion);
         else
             RepositoryPickerPanel.Load(priorId, priorVersion);
-        string repo = RepositoryPickerPanel.SelectedRepo;
-        RepositoryPicker.ShowSelection(repo, string.Empty, string.Empty, string.Empty, _text.Get("repository"));
-
-        if (repo.Length > 0)
-        {
-            var project = LauncherRuntime.Catalog.Find(repo);
-            RepositoryPicker.ShowSelection(repo,
-                project?.Title ?? repo,
-                DescribeRepositoryDetail(repo),
-                project?.IconPath ?? string.Empty,
-                _text.Get("repository"));
-        }
-
+        RenderRepositorySelection();
         UpdateLaunchHint();
         UpdateLaunchAvailability();
     }
@@ -192,18 +180,27 @@ public sealed partial class MainWindow
     /// </summary>
     private void RefreshSelectionAfterCatalog()
     {
-        string repo = RepositoryPickerPanel.SelectedRepo;
-        if (repo.Length > 0)
-        {
-            RepositoryPicker.ShowSelection(repo,
-                LauncherRuntime.Catalog.Find(repo)?.Title ?? repo,
-                DescribeRepositoryDetail(repo),
-                LauncherRuntime.Catalog.Find(repo)?.IconPath ?? string.Empty,
-                _text.Get("repository"));
-        }
+        RenderRepositorySelection();
         UpdateLaunchHint();
         UpdateLaunchAvailability();
         PersistSelectedRepository();
+    }
+
+    private void RenderRepositorySelection()
+    {
+        string repo = RepositoryPickerPanel.SelectedRepo;
+        string placeholder = _text.Get("repository");
+        if (repo.Length == 0)
+            RepositoryPicker.ShowSelection(null, string.Empty, string.Empty, string.Empty, placeholder);
+        else if (repo == CustomRepositoryId)
+            RepositoryPicker.ShowSelection(repo, _text.Get("customRepository"),
+                Path.GetFileName(LauncherRuntime.Settings.Ui.CustomRepositoryExecutable), string.Empty, placeholder);
+        else
+        {
+            var project = LauncherRuntime.Catalog.Find(repo);
+            RepositoryPicker.ShowSelection(repo, project?.Title ?? repo,
+                DescribeRepositoryDetail(repo), project?.IconPath ?? string.Empty, placeholder);
+        }
     }
 
     /// <summary>
@@ -382,6 +379,12 @@ public sealed partial class MainWindow
         if (settings.Launch.SingleInstance && _gameProcess is { HasExited: false })
         {
             SetLaunchHint(_text.Get("launchAlreadyRunning"));
+            return;
+        }
+
+        if (repo == CustomRepositoryId)
+        {
+            await LaunchCustomRepositoryAsync();
             return;
         }
 
@@ -1162,7 +1165,7 @@ public sealed partial class MainWindow
     }
 
     /// <summary>Wait for the game to exit, then explain the exit code when it is not 0.</summary>
-    private async Task WatchGameExitAsync(Process process, LaunchPlan plan, string repo)
+    private async Task WatchGameExitAsync(Process process, LaunchPlan? plan, string repo)
     {
         bool forceStopped = false;
         int code;
@@ -1196,6 +1199,13 @@ public sealed partial class MainWindow
         if (code == 0)
         {
             SetLaunchHint(null);
+            return;
+        }
+
+        if (plan is null)
+        {
+            SetLaunchHint(null);
+            await ShowErrorDialogAsync(_text.Get("launchExitTitle"), $"0x{code:X8}");
             return;
         }
 
@@ -1356,6 +1366,10 @@ public sealed partial class MainWindow
         if (repo is null)
         {
             labelKey = "chooseRepository";
+        }
+        else if (repo == CustomRepositoryId)
+        {
+            labelKey = IsCustomExecutable(LauncherRuntime.Settings.Ui.CustomRepositoryExecutable) ? "launch" : "customRepositoryChoose";
         }
         else
         {

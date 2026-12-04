@@ -191,9 +191,18 @@
                                Foreground="{StaticResource PanelMutedBrush}" />
                 </Grid>
 
-                <TextBlock x:Name="SummaryText" Grid.Row="3" Margin="2,0,2,0" FontSize="10"
-                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
-                           Foreground="{StaticResource PanelMutedBrush}" />
+                <Grid Grid.Row="3" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SummaryText" Margin="2,0" FontSize="10"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
+                               Foreground="{StaticResource PanelMutedBrush}" />
+                    <Button x:Name="CustomRepositoryButton" Grid.Column="1" Padding="10,4" MinHeight="32"
+                            CornerRadius="8" AutomationProperties.AutomationId="CustomRepositoryButton"
+                            Click="CustomRepositoryButton_Click" />
+                </Grid>
             </Grid>
         </Border>
     </Grid>

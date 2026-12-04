@@ -70,6 +70,9 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     internal event EventHandler<string>? SoundRequested;
     internal event EventHandler<string>? RepositoryChosen;
     internal event EventHandler? Dismissed;
+    internal event EventHandler? CustomRepositoryRequested;
+
+    internal void ClearSelection() => (SelectedRepo, SelectedVersion) = (string.Empty, string.Empty);
 
     /// <summary>目录刷新之后发现记住的版本已经不存在，选择被清掉了 —— 外壳要跟着重算按钮。</summary>
     internal event EventHandler? SelectionAdjusted;
@@ -616,6 +619,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     {
         bool versions = _level == Level.Versions;
         BackButton.Visibility = versions ? Visibility.Visible : Visibility.Collapsed;
+        CustomRepositoryButton.Visibility = versions ? Visibility.Collapsed : Visibility.Visible;
+        CustomRepositoryButton.Content = _text?.Get("customRepository") ?? string.Empty;
 
         string back = _text?.Get("repositoryPickerBack") ?? string.Empty;
         if (versions)
@@ -667,7 +672,6 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             To = 0,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(slide, LevelMotion);
         Storyboard.SetTargetProperty(slide, "X");
@@ -766,7 +770,6 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             To = opening ? 0 : SearchExpandFrom,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(slide, SearchMotion);
         Storyboard.SetTargetProperty(slide, "X");
@@ -862,10 +865,9 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                     args.Handled = true;
                 return;
             case Windows.System.VirtualKey.Right:
-                if (inSearchBox || _level != Level.Repositories)
+                if (!inList || _level != Level.Repositories)
                     return;
-                if (inList)
-                    args.Handled = true;
+                args.Handled = true;
                 if (CurrentItem() is { } item)
                     Activate(item);
                 return;
@@ -922,6 +924,14 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     }
 
     private void BackButton_Click(object sender, RoutedEventArgs args) => GoBack();
+
+    private void CustomRepositoryButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_closing)
+            return;
+        Dismiss();
+        CustomRepositoryRequested?.Invoke(this, EventArgs.Empty);
+    }
 
     private LauncherRepositoryPickerItem? CurrentItem()
     {
@@ -1125,7 +1135,6 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             To = opening ? ScrimTargetOpacity : 0,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(scrimFade, Scrim);
         Storyboard.SetTargetProperty(scrimFade, "Opacity");
@@ -1137,7 +1146,6 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             To = opening ? 0 : SheetClosedOffset,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(slide, SheetMotion);
         Storyboard.SetTargetProperty(slide, "Y");
@@ -1149,7 +1157,6 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             To = opening ? 1 : 0.97,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(scaleY, SheetScale);
         Storyboard.SetTargetProperty(scaleY, "ScaleY");
@@ -1161,7 +1168,6 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             To = opening ? 1 : 0.97,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(scaleX, SheetScale);
         Storyboard.SetTargetProperty(scaleX, "ScaleX");

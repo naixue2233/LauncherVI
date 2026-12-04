@@ -1,6 +1,7 @@
 using System.Globalization;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace LauncherVI;
@@ -37,6 +38,27 @@ internal static class RepositoryOptionDialog
         LauncherRuntime.Settings.SyncLaunchProfileToParams(repo);
         LauncherRuntime.Save();
         return true;
+    }
+
+    internal static StackPanel CreateLocalArgumentsEditor(LauncherText text, LauncherDialogTheme theme,
+        IEnumerable<string> values, out TextBox arguments)
+    {
+        arguments = new TextBox
+        {
+            Header = text.Get("customRepositoryArguments"),
+            Text = string.Join("\r\n", values),
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 80,
+            MaxHeight = 135,
+        };
+        AutomationProperties.SetAutomationId(arguments, "CustomRepositoryArguments");
+        AutomationProperties.SetName(arguments, text.Get("customRepositoryArguments"));
+        return new StackPanel
+        {
+            Spacing = 4,
+            Children = { arguments, LauncherDialog.Text(text.Get("customRepositoryArgumentsHelp"), theme) },
+        };
     }
 
     /// <summary>没有调用方主题时的兜底：跟随应用当前主题的中性色，至少不会比系统默认更跳。</summary>

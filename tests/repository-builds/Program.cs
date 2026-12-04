@@ -31,6 +31,24 @@ void Check(bool condition, string name)
     Console.Error.WriteLine($"FAIL {name}");
 }
 
+// Local argv is one nonblank line per argument, including literal shell metacharacters.
+string[] localArgs = LauncherLocalRepository.ParseArguments("--windowed\r\n\r\n--name=测试 Game\r  literal spaces  \n\"quoted\" & |\n\t\n");
+Check(localArgs.SequenceEqual(["--windowed", "--name=测试 Game", "  literal spaces  ", "\"quoted\" & |"]),
+    "local argument editor preserves spaces, Unicode, quotes and metacharacters across mixed line endings");
+Check(LauncherLocalRepository.NormalizeArguments(["regular", "bad\0argument", "bad\nargument", " ", null!])
+          .SequenceEqual(["regular"]) && LauncherLocalRepository.NormalizeArguments(null).Length == 0,
+    "malformed persisted arguments are removed without affecting valid entries");
+string localExePath = Path.Combine(removalDataDir, "Game with spaces.exe");
+File.WriteAllBytes(localExePath, []);
+Check(LauncherLocalRepository.IsExecutable(localExePath) && !LauncherLocalRepository.IsExecutable("Game with spaces.exe")
+       && !LauncherLocalRepository.IsExecutable(Path.Combine(removalDataDir, "missing.exe")),
+    "local launcher requires an existing absolute .exe path");
+var localLaunch = LauncherLocalRepository.StartInfo(localExePath, localArgs);
+Check(!localLaunch.UseShellExecute && localLaunch.FileName == localExePath && localLaunch.WorkingDirectory == removalDataDir,
+    "local launch uses selected executable and its directory, with shell execution off");
+Check(localLaunch.Arguments.Length == 0 && localLaunch.ArgumentList.SequenceEqual(localArgs),
+    "local launch passes argv without constructing a command string");
+
 static string Sha256(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
 const string CatalogJson = """

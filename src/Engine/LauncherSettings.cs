@@ -158,6 +158,8 @@ internal sealed class CloudSettings
 internal sealed class UiSettings
 {
     public string SelectedRepo { get; set; } = string.Empty;
+    public string CustomRepositoryExecutable { get; set; } = string.Empty;
+    public string[] CustomRepositoryArguments { get; set; } = [];
 
     /// <summary>上次在仓库面板里选中的构建日期（版本名，例如 <c>20261203_1</c>）。</summary>
     public string SelectedVersion { get; set; } = string.Empty;
@@ -676,6 +678,10 @@ internal sealed class LauncherSettings
 
         Ui ??= new UiSettings();
         Ui.SelectedRepo = Clean(Ui.SelectedRepo);
+        Ui.CustomRepositoryExecutable = Clean(Ui.CustomRepositoryExecutable);
+        Ui.CustomRepositoryArguments = Ui.CustomRepositoryExecutable.Length > 0
+            ? LauncherLocalRepository.NormalizeArguments(Ui.CustomRepositoryArguments)
+            : [];
         Ui.SelectedVersion = Clean(Ui.SelectedVersion);
         // 认不出的语言代码当作「跟随系统」：手改坏的值既不崩，也不会把界面钉在一份不存在的词表上。
         Ui.Language = LauncherText.NormalizeLanguage(Ui.Language);
