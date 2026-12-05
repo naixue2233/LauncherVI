@@ -69,7 +69,24 @@ public sealed partial class LauncherRepositoryPicker : UserControl
     internal void ApplyLocalization(LauncherText text)
     {
         AutomationProperties.SetName(PickerButton, text.Get("repository"));
+        UpdateBadgeText.Text = text.Get("repositoryUpdateBadge");
     }
+
+    /// <summary>
+    /// 主页面仓库名右边的「有新版本」角标。只在有更新的构建时露出，
+    /// 判定由调用方（主窗口的端口更新检查）给，这里不自己算。
+    /// </summary>
+    internal void SetUpdateAvailable(bool available)
+    {
+        if (_updateAvailable == available)
+            return;
+        _updateAvailable = available;
+        UpdateBadge.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        // 角标是 XAML 字面量圆角，建好后登记一次，Win10 档才会跟着变直角。
+        LauncherCornerStyle.Sweep(UpdateBadge);
+    }
+
+    private bool _updateAvailable;
 
     internal void ApplyPalette(Microsoft.UI.Xaml.Media.Brush surface, Microsoft.UI.Xaml.Media.Brush line,
         Microsoft.UI.Xaml.Media.Brush text, Microsoft.UI.Xaml.Media.Brush muted,
@@ -137,7 +154,22 @@ public sealed partial class LauncherRepositoryPicker : UserControl
         IconFallback.Visibility = Visibility.Collapsed;
     }
 
-    private void PickerButton_Click(object sender, RoutedEventArgs args)
+    private void PickerButton_Click(object sender, RoutedEventArgs args) => TogglePanel();
+
+    /// <summary>
+    /// 回车/空格打开面板。外壳用的是自定义 ControlTemplate，模板里没有默认的
+    /// 键→Click 转换，所以键盘用户按回车以前完全没反应；这里显式接一次，
+    /// 并把按键标 Handled，避免同一个键再被下层消费。
+    /// </summary>
+    private void PickerButton_KeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key is not (Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space))
+            return;
+        args.Handled = true;
+        TogglePanel();
+    }
+
+    private void TogglePanel()
     {
         AnimatePress();
         if (_panel is { Visibility: Visibility.Visible })
@@ -158,7 +190,7 @@ public sealed partial class LauncherRepositoryPicker : UserControl
             return;
 
         var storyboard = new Storyboard();
-        var down = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+        var down = new DoubleAnimationUsingKeyFrames { };
         down.KeyFrames.Add(new EasingDoubleKeyFrame
         {
             KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = 1,
@@ -177,7 +209,7 @@ public sealed partial class LauncherRepositoryPicker : UserControl
         Storyboard.SetTargetProperty(down, "ScaleX");
         storyboard.Children.Add(down);
 
-        var downY = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+        var downY = new DoubleAnimationUsingKeyFrames { };
         downY.KeyFrames.Add(new EasingDoubleKeyFrame
         {
             KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = 1,

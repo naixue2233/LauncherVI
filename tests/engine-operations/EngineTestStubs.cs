@@ -3,6 +3,35 @@ using System.Text;
 
 namespace LauncherVI.Engine;
 
+internal static class LauncherHttpAccess
+{
+    internal static HttpClient Client { get; } = new(new HttpClientHandler { UseProxy = false });
+}
+
+internal static class LauncherLog
+{
+    internal static void Write(string category, string message) => Console.WriteLine($"[{category}] {message}");
+}
+
+internal sealed class LauncherSettings
+{
+    internal SaveSettings Saves { get; } = new();
+
+    // LauncherSaves 现在也会扫游戏目录（PR #47），桩里得有这个字段。
+    internal string GameDir { get; set; } = string.Empty;
+}
+
+internal sealed class SaveSettings
+{
+    internal string Dir { get; set; } = string.Empty;
+    internal string BackupDir { get; set; } = string.Empty;
+    internal bool AutoBackup { get; set; } = true;
+    internal int KeepBackups { get; set; } = 10;
+    internal string ActiveSlot { get; set; } = string.Empty;
+    internal Dictionary<string, string> ActiveSlots { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal Dictionary<string, string> PendingSlotSources { get; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
 internal readonly record struct ProcessResult(int ExitCode, string Output, string Error)
 {
     internal bool Ok => ExitCode == 0;

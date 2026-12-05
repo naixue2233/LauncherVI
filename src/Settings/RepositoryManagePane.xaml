@@ -90,25 +90,35 @@
                 </StackPanel>
             </Border>
 
-            <Border x:Name="ListCard" Style="{StaticResource PaneCardStyle}">
-                <StackPanel Spacing="7">
-                    <!-- 面包屑：只在版本列表出现；鼠标用户的返回入口，键盘走 ← / Backspace / Esc。 -->
-                    <Button x:Name="BackButton" Visibility="Collapsed" Click="BackButton_Click"
-                            HorizontalAlignment="Left" MinHeight="24" Padding="2,0,10,0"
-                            Background="Transparent" BorderThickness="0"
-                            AutomationProperties.AutomationId="RepositoryManageBack">
-                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                            <FontIcon Glyph="&#xE72B;" FontSize="10" Foreground="{StaticResource PaneMutedBrush}" />
-                            <TextBlock x:Name="BackLabel" FontSize="11" MaxLines="1"
-                                       TextTrimming="CharacterEllipsis"
-                                       Foreground="{StaticResource PaneMutedBrush}" />
-                        </StackPanel>
-                    </Button>
+            <Grid x:Name="SplitLayout" ColumnSpacing="10" RowSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="SplitCol0" Width="1.05*" />
+                    <ColumnDefinition x:Name="SplitCol1" Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-                    <ListView x:Name="List" MaxHeight="360" SelectionMode="Single" IsItemClickEnabled="True"
-                              ItemClick="List_ItemClick" SelectionChanged="List_SelectionChanged"
-                              ContainerContentChanging="List_ContainerContentChanging"
-                              AutomationProperties.AutomationId="RepositoryManageList">
+                <Border x:Name="ListCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource PaneCardStyle}" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="7">
+                        <!-- 面包屑：只在版本列表出现；鼠标用户的返回入口，键盘走 ← / Backspace / Esc。 -->
+                        <Button x:Name="BackButton" Visibility="Collapsed" Click="BackButton_Click"
+                                HorizontalAlignment="Left" MinHeight="24" Padding="2,0,10,0"
+                                Background="Transparent" BorderThickness="0"
+                                AutomationProperties.AutomationId="RepositoryManageBack">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE72B;" FontSize="10" Foreground="{StaticResource PaneMutedBrush}" />
+                                <TextBlock x:Name="BackLabel" FontSize="11" MaxLines="1"
+                                           TextTrimming="CharacterEllipsis"
+                                           Foreground="{StaticResource PaneMutedBrush}" />
+                            </StackPanel>
+                        </Button>
+
+                        <ListView x:Name="List" MaxHeight="420" SelectionMode="Single" IsItemClickEnabled="True"
+                                  ItemClick="List_ItemClick" SelectionChanged="List_SelectionChanged"
+                                  ContainerContentChanging="List_ContainerContentChanging"
+                                  AutomationProperties.AutomationId="RepositoryManageList">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
                                 <Setter Property="MinHeight" Value="0" />
@@ -166,71 +176,73 @@
                     </ListView>
 
                     <!-- 空状态：一句说明 + 去首页面板挑一个，不留空白。 -->
-                    <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" Spacing="8" Padding="2,4,2,2">
-                        <TextBlock x:Name="EmptyTitle" Style="{StaticResource PaneLabelStyle}" FontSize="13" />
-                        <TextBlock x:Name="EmptyBody" Style="{StaticResource PaneHintStyle}" />
-                        <Button x:Name="ChooseRepositoryButton" MinHeight="34" Padding="12,6"
-                                HorizontalAlignment="Left" Click="ChooseRepository_Click"
-                                AutomationProperties.AutomationId="RepositoryManageChoose" />
+                        <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" Spacing="8" Padding="2,4,2,2">
+                            <TextBlock x:Name="EmptyTitle" Style="{StaticResource PaneLabelStyle}" FontSize="13" />
+                            <TextBlock x:Name="EmptyBody" Style="{StaticResource PaneHintStyle}" />
+                            <Button x:Name="ChooseRepositoryButton" MinHeight="34" Padding="12,6"
+                                    HorizontalAlignment="Left" Click="ChooseRepository_Click"
+                                    AutomationProperties.AutomationId="RepositoryManageChoose" />
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
-            </Border>
+                </Border>
 
-            <Border x:Name="DetailCard" Style="{StaticResource PaneCardStyle}" Visibility="Collapsed">
-                <StackPanel Spacing="9">
-                    <StackPanel Spacing="3">
-                        <TextBlock x:Name="DetailTitle" Style="{StaticResource PaneLabelStyle}"
-                                   AutomationProperties.HeadingLevel="Level2" />
-                        <TextBlock x:Name="DetailHint" Style="{StaticResource PaneHintStyle}" />
+                <Border x:Name="DetailCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource PaneCardStyle}"
+                        Visibility="Collapsed" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="9">
+                        <StackPanel Spacing="3">
+                            <TextBlock x:Name="DetailTitle" Style="{StaticResource PaneLabelStyle}"
+                                       AutomationProperties.HeadingLevel="Level2" />
+                            <TextBlock x:Name="DetailHint" Style="{StaticResource PaneHintStyle}" />
+                        </StackPanel>
+
+                        <Grid ColumnSpacing="16" RowSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                            <StackPanel Spacing="2">
+                                <TextBlock x:Name="VersionLabel" Style="{StaticResource PaneHintStyle}" />
+                                <TextBlock x:Name="VersionValue" Style="{StaticResource PaneHintStyle}"
+                                           Foreground="{StaticResource PaneTextBrush}" FontWeight="SemiBold"
+                                           AutomationProperties.AutomationId="RepositoryManageVersionValue" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock x:Name="InstalledAtLabel" Style="{StaticResource PaneHintStyle}" />
+                                <TextBlock x:Name="InstalledAtValue" Style="{StaticResource PaneHintStyle}"
+                                           Foreground="{StaticResource PaneTextBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Spacing="2">
+                                <TextBlock x:Name="InstallSizeLabel" Style="{StaticResource PaneHintStyle}" />
+                                <TextBlock x:Name="InstallSizeValue" Style="{StaticResource PaneHintStyle}"
+                                           Foreground="{StaticResource PaneTextBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
+                                <TextBlock x:Name="ShaderSizeLabel" Style="{StaticResource PaneHintStyle}" />
+                                <TextBlock x:Name="ShaderSizeValue" Style="{StaticResource PaneHintStyle}"
+                                           Foreground="{StaticResource PaneTextBrush}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock x:Name="PathValue" Style="{StaticResource PaneHintStyle}" FontFamily="Consolas"
+                                   IsTextSelectionEnabled="True" TextWrapping="Wrap" MaxLines="2"
+                                   TextTrimming="CharacterEllipsis" />
+
+                        <CheckBox x:Name="DeleteShadersCheckBox" MinHeight="0"
+                                  AutomationProperties.AutomationId="RepositoryManageDeleteShaders" />
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="OpenFolderButton" MinHeight="34" Padding="12,6" Click="OpenFolder_Click"
+                                    AutomationProperties.AutomationId="RepositoryManageOpenFolder" />
+                            <Button x:Name="SwitchVersionButton" MinHeight="34" Padding="12,6" Click="SwitchVersion_Click"
+                                    AutomationProperties.AutomationId="RepositoryManageSwitchVersion" />
+                            <Button x:Name="UninstallButton" MinHeight="34" Padding="12,6" Click="Uninstall_Click"
+                                    AutomationProperties.AutomationId="RepositoryManageUninstall" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="NoticeText" Style="{StaticResource PaneHintStyle}"
+                                   Foreground="{StaticResource PaneAccentBrush}" Visibility="Collapsed"
+                                   AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
-
-                    <Grid ColumnSpacing="16" RowSpacing="8">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                        <StackPanel Spacing="2">
-                            <TextBlock x:Name="VersionLabel" Style="{StaticResource PaneHintStyle}" />
-                            <TextBlock x:Name="VersionValue" Style="{StaticResource PaneHintStyle}"
-                                       Foreground="{StaticResource PaneTextBrush}" FontWeight="SemiBold"
-                                       AutomationProperties.AutomationId="RepositoryManageVersionValue" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Spacing="2">
-                            <TextBlock x:Name="InstalledAtLabel" Style="{StaticResource PaneHintStyle}" />
-                            <TextBlock x:Name="InstalledAtValue" Style="{StaticResource PaneHintStyle}"
-                                       Foreground="{StaticResource PaneTextBrush}" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Spacing="2">
-                            <TextBlock x:Name="InstallSizeLabel" Style="{StaticResource PaneHintStyle}" />
-                            <TextBlock x:Name="InstallSizeValue" Style="{StaticResource PaneHintStyle}"
-                                       Foreground="{StaticResource PaneTextBrush}" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="2">
-                            <TextBlock x:Name="ShaderSizeLabel" Style="{StaticResource PaneHintStyle}" />
-                            <TextBlock x:Name="ShaderSizeValue" Style="{StaticResource PaneHintStyle}"
-                                       Foreground="{StaticResource PaneTextBrush}" />
-                        </StackPanel>
-                    </Grid>
-
-                    <TextBlock x:Name="PathValue" Style="{StaticResource PaneHintStyle}" FontFamily="Consolas"
-                               IsTextSelectionEnabled="True" TextWrapping="Wrap" MaxLines="2"
-                               TextTrimming="CharacterEllipsis" />
-
-                    <CheckBox x:Name="DeleteShadersCheckBox" MinHeight="0"
-                              AutomationProperties.AutomationId="RepositoryManageDeleteShaders" />
-
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="OpenFolderButton" MinHeight="34" Padding="12,6" Click="OpenFolder_Click"
-                                AutomationProperties.AutomationId="RepositoryManageOpenFolder" />
-                        <Button x:Name="SwitchVersionButton" MinHeight="34" Padding="12,6" Click="SwitchVersion_Click"
-                                AutomationProperties.AutomationId="RepositoryManageSwitchVersion" />
-                        <Button x:Name="UninstallButton" MinHeight="34" Padding="12,6" Click="Uninstall_Click"
-                                AutomationProperties.AutomationId="RepositoryManageUninstall" />
-                    </StackPanel>
-
-                    <TextBlock x:Name="NoticeText" Style="{StaticResource PaneHintStyle}"
-                               Foreground="{StaticResource PaneAccentBrush}" Visibility="Collapsed"
-                               AutomationProperties.LiveSetting="Polite" />
-                </StackPanel>
-            </Border>
+                </Border>
+            </Grid>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

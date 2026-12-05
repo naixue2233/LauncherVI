@@ -9,7 +9,6 @@
         <SolidColorBrush x:Key="PaneMutedBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PaneAccentBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PaneAccentSoftBrush" Color="Transparent" />
-        <SolidColorBrush x:Key="PaneBadgeBrush" Color="Transparent" />
         <Style x:Key="PaneCardStyle" TargetType="Border">
             <Setter Property="Padding" Value="14,12" />
             <Setter Property="BorderThickness" Value="1" />
@@ -119,33 +118,6 @@
                     <TextBox x:Name="ExtraArgsBox" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72"
                              AutomationProperties.AutomationId="LaunchParamsExtraArgs"
                              TextChanged="ExtraArgs_Changed" LostFocus="ExtraArgs_LostFocus" />
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="SilentCard" Style="{StaticResource PaneCardStyle}">
-                <StackPanel Spacing="9">
-                    <StackPanel Spacing="3">
-                        <TextBlock x:Name="SilentTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
-                        <TextBlock x:Name="SilentHint" Style="{StaticResource PaneHintStyle}" />
-                        <ToggleSwitch x:Name="SilentToggle" Toggled="Silent_Toggled"
-                                      AutomationProperties.AutomationId="LaunchParamsSilent" />
-                    </StackPanel>
-                    <Border Background="{StaticResource PaneBadgeBrush}" CornerRadius="5" Padding="10,7">
-                        <StackPanel Spacing="3">
-                            <TextBlock x:Name="SilentPlanText" Style="{StaticResource PaneHintStyle}" TextWrapping="Wrap"
-                                       AutomationProperties.LiveSetting="Polite" />
-                            <TextBlock x:Name="SilentReasonText" Style="{StaticResource PaneHintStyle}" Opacity="0.8"
-                                       TextWrapping="Wrap" Visibility="Collapsed" />
-                        </StackPanel>
-                    </Border>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="SilentDetectButton" MinHeight="32" Padding="12,4" CornerRadius="5"
-                                Click="SilentDetect_Click" AutomationProperties.AutomationId="LaunchParamsSilentDetect" />
-                        <Button x:Name="SilentPickButton" MinHeight="32" Padding="12,4" CornerRadius="5"
-                                Click="SilentPick_Click" AutomationProperties.AutomationId="LaunchParamsSilentPick" />
-                        <Button x:Name="SilentResetButton" MinHeight="32" Padding="12,4" CornerRadius="5"
-                                Click="SilentReset_Click" AutomationProperties.AutomationId="LaunchParamsSilentReset" />
-                    </StackPanel>
                 </StackPanel>
             </Border>
 

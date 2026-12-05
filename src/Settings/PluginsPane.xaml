@@ -1,0 +1,53 @@
+<UserControl x:Class="LauncherVI.PluginsPane"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="False">
+    <UserControl.Resources>
+        <!-- The settings pane hands real brushes in through ApplyPalette, so these start
+             transparent and never paint on their own. -->
+        <SolidColorBrush x:Key="PluginCardBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PluginLineBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PluginTextBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PluginMutedBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PluginAccentBrush" Color="Transparent" />
+        <SolidColorBrush x:Key="PluginAccentSoftBrush" Color="Transparent" />
+        <Style x:Key="PluginCardStyle" TargetType="Border">
+            <Setter Property="Padding" Value="16,14" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{StaticResource PluginLineBrush}" />
+            <Setter Property="Background" Value="{StaticResource PluginCardBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled"
+                  HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0" IsTabStop="False">
+        <StackPanel Spacing="14" Padding="3,4,12,18">
+            <Border Style="{StaticResource PluginCardStyle}">
+                <StackPanel Spacing="10">
+                    <TextBlock x:Name="HeadingText" FontSize="14" FontWeight="SemiBold"
+                               Foreground="{StaticResource PluginTextBrush}" />
+                    <TextBlock x:Name="HintText" FontSize="12" TextWrapping="Wrap"
+                               Foreground="{StaticResource PluginMutedBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="InstallButton" MinHeight="32" Padding="12,4" CornerRadius="6"
+                                BorderThickness="0" Background="{StaticResource PluginAccentSoftBrush}"
+                                Foreground="{StaticResource PluginAccentBrush}" Click="InstallButton_Click"
+                                AutomationProperties.AutomationId="PluginsInstallButton" />
+                        <Button x:Name="OpenFolderButton" MinHeight="32" Padding="12,4" CornerRadius="6"
+                                BorderThickness="0" Background="{StaticResource PluginAccentSoftBrush}"
+                                Foreground="{StaticResource PluginAccentBrush}" Click="OpenFolderButton_Click"
+                                AutomationProperties.AutomationId="PluginsOpenFolderButton" />
+                    </StackPanel>
+                    <TextBlock x:Name="StatusText" FontSize="11" TextWrapping="Wrap"
+                               Foreground="{StaticResource PluginMutedBrush}"
+                               AutomationProperties.AutomationId="PluginsStatus" />
+                </StackPanel>
+            </Border>
+            <StackPanel x:Name="PluginList" Spacing="8" />
+            <TextBlock x:Name="EmptyText" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"
+                       Foreground="{StaticResource PluginMutedBrush}"
+                       AutomationProperties.AutomationId="PluginsEmpty" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

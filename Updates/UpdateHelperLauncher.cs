@@ -67,6 +67,7 @@ public static class UpdateHelperLauncher
         {
             staged = await UpdateHelperStaging.CreateAsync(install, stagingRoot, packageInfo.Length, cancellationToken);
             transaction = UpdateHelperStaging.CreateUniqueDirectory(transactionRoot, "tx-");
+            ProcessStartInfo start;
             using (UpdateHelperStaging.CreateActiveLockFile(transaction))
             {
                 string package = Path.Combine(transaction, release.PackageFile);
@@ -74,7 +75,7 @@ public static class UpdateHelperLauncher
                     throw new InvalidDataException("The trusted package filename is unsafe.");
                 await CopyFileAsync(packageSource, package, cancellationToken);
 
-                Process parent = Process.GetCurrentProcess();
+                using Process parent = Process.GetCurrentProcess();
                 var request = new UpdateHelperRequest(1, install, installedVersion, release.FeedUri.AbsoluteUri,
                     Convert.ToBase64String(release.ExportSignedManifest()), release.PackageFile,
                     parent.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -87,7 +88,7 @@ public static class UpdateHelperLauncher
                     await output.FlushAsync(cancellationToken);
                 }
 
-                var start = new ProcessStartInfo(staged.HelperExecutablePath)
+                start = new ProcessStartInfo(staged.HelperExecutablePath)
                 {
                     UseShellExecute = false,
                     WorkingDirectory = staged.DirectoryPath,
@@ -96,8 +97,9 @@ public static class UpdateHelperLauncher
                 start.ArgumentList.Add("--request"); start.ArgumentList.Add(requestPath);
                 start.ArgumentList.Add("--parent-pid"); start.ArgumentList.Add(request.ParentPid);
                 start.ArgumentList.Add("--parent-start-utc-ticks"); start.ArgumentList.Add(request.ParentStartUtcTicks);
-                return Process.Start(start) ?? throw new InvalidOperationException("Update Helper did not start.");
             }
+            // The helper opens the same transaction lock exclusively on startup.
+            return Process.Start(start) ?? throw new InvalidOperationException("Update Helper did not start.");
         }
         catch
         {

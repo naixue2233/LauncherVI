@@ -46,7 +46,7 @@
         <!-- 遮罩是刻意的中性半透明黑，不随主题走；不透明度由打开/关闭动画驱动。 -->
         <Rectangle x:Name="Scrim" Fill="Black" Opacity="0" Tapped="Scrim_Tapped" />
 
-        <Border x:Name="Sheet" Width="420" MaxHeight="468"
+        <Border x:Name="Sheet" Width="420" MaxHeight="468" MinHeight="0"
                 HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,88"
                 Background="{StaticResource PanelSurfaceBrush}"
                 BorderBrush="{StaticResource PanelLineBrush}" BorderThickness="1" CornerRadius="10"
@@ -61,7 +61,9 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
+                    <!-- 列表行必须是 *(而不是 Auto)：小窗口时让它自己变矮并内部滚动，
+                         否则整张面板会撑破窗口，下半截既看不见也滚不到。 -->
+                    <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
@@ -124,10 +126,14 @@
                         <TranslateTransform x:Name="LevelMotion" />
                     </Grid.RenderTransform>
 
-                    <ListView x:Name="List" MaxHeight="322" MinHeight="150"
+                    <ListView x:Name="List" MinHeight="90"
                               SelectionMode="Single" IsItemClickEnabled="True"
                               ItemClick="List_ItemClick"
                               ContainerContentChanging="List_ContainerContentChanging"
+                              ScrollViewer.VerticalScrollBarVisibility="Visible"
+                              ScrollViewer.VerticalScrollMode="Enabled"
+                              ScrollViewer.IsVerticalRailEnabled="True"
+                              ScrollViewer.IsVerticalScrollChainingEnabled="False"
                               AutomationProperties.AutomationId="RepositoryList">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">

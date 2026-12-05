@@ -30,16 +30,39 @@ internal static class LauncherContributors
     private const string Owner = "YunxiRamito";
     private const string Repository = "LauncherVI";
 
-    /// <summary>创作者：仓库的建立者，永远排在最前，不重复出现在贡献者里。</summary>
+    /// <summary>
+    /// 创作者：仓库的建立者与主要作者，永远排在最前，不重复出现在贡献者里。
+    /// 目前是这五位（前三位建仓，后两位是自定义仓库与运行库/存档那几轮的主作者）；
+    /// 其余从 GitHub 拉到的账号一律算贡献者。
+    /// </summary>
     internal static readonly IReadOnlyList<string> CreatorLogins = Array.AsReadOnly(new[]
     {
         "YunxiRamito", "Taffy-yffaT", "fruvianmakesbetter",
+        "naixue2233", "xyb20060212-sudo",
     });
 
     /// <summary>贡献者最多显示这么多，防止仓库热起来之后一屏刷不完。</summary>
-    private const int ContributorLimit = 30;
+    // 「关于」页只展示 5 个人：再多就变成一屏头像墙，前面几位反而看不清。
+    private const int ContributorLimit = 5;
 
     private static readonly TimeSpan Ttl = TimeSpan.FromDays(1);
+
+    /// <summary>
+    /// 抓不到时用这份名单兜底。
+    ///
+    /// GitHub 未登录限额是 60 次/小时，按 IP 算 —— 启动器还要拉图标、查更新，
+    /// 很容易把它用光（实测就是这个 403），于是「关于」页只剩上一次的旧缓存，
+    /// 后面加入的贡献者一直不出现。这份名单保证最差情况下五个人也在。
+    /// 抓到实时数据后会被覆盖，不会一直用。
+    /// </summary>
+    private static readonly IReadOnlyList<LauncherContributor> Fallback = Array.AsReadOnly(new[]
+    {
+        new LauncherContributor("YunxiRamito", string.Empty, string.Empty, 0, true),
+        new LauncherContributor("Taffy-yffaT", string.Empty, string.Empty, 0, true),
+        new LauncherContributor("fruvianmakesbetter", string.Empty, string.Empty, 0, true),
+        new LauncherContributor("naixue2233", string.Empty, string.Empty, 0, true),
+        new LauncherContributor("xyb20060212-sudo", string.Empty, string.Empty, 0, true),
+    });
 
     private static string CacheFile => Path.Combine(LauncherPaths.CacheDir, "contributors.json");
 
@@ -78,7 +101,8 @@ internal static class LauncherContributors
             LauncherLog.Write("about", $"贡献者名单获取失败：{error.Message}");
         }
 
-        return (cached ?? [], false);
+        // 缓存什么都没有（首次运行 / 被清过）时至少给五个人，别让页面空着。
+        return (cached ?? Fallback, false);
     }
 
     private static async Task<List<LauncherContributor>> FetchAsync(HttpClient http, CancellationToken cancellation)
@@ -155,11 +179,28 @@ internal static class LauncherContributors
         foreach (string candidate in Candidates(url))
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, candidate);
+            // GitHub API 要求带 User-Agent，.NET 默认不发 → 403 Forbidden。
+            // 这也是「扫不到其它贡献者」的根因：抓取一直失败，界面只好用旧缓存（只有三个人）。
+            if (!request.Headers.UserAgent.Any())
+                request.Headers.TryAddWithoutValidation("User-Agent", "LauncherVI");
+            // 登录了就用令牌：未登录 60 次/小时按 IP 算，启动器自己还要拉图标/查更新，
+            // 很容易把额度用光（实测返回 403 rate limit）。令牌能提到 5000 次/小时。
+            if (LauncherAuth.AccessToken is { Length: > 0 } token)
+                request.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
             request.Headers.Accept.ParseAdd("application/vnd.github+json");
             request.Headers.TryAddWithoutValidation("X-GitHub-Api-Version", "2022-11-28");
             using var response = await http.SendAsync(request, cancellation).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
+            {
+                // 状态码和剩余额度都记下来：403 基本就是「未登录限额用光」，
+                // 不记的话现场只看到一句「不可用」，根本想不到要登录。
+                string remain = response.Headers.TryGetValues("X-RateLimit-Remaining", out var values)
+                    ? string.Join('/', values)
+                    : "?";
+                LauncherLog.Write("about",
+                    $"贡献者请求失败：HTTP {(int)response.StatusCode}（剩余额度 {remain}）{candidate}");
                 continue;
+            }
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
             return await JsonDocument.ParseAsync(stream, cancellationToken: cancellation).ConfigureAwait(false);

@@ -8,6 +8,12 @@ const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGS = ['zh-CN', 'zh-Hant', 'en', 'ja'];
 const MAX_NOTES = 100;
 const clone = value => JSON.parse(JSON.stringify(value));
+function requireNotesEtag(notes, expected) {
+  if (expected === makeEtag(notes)) return;
+  const error = new Error('The release notes changed since they were read.');
+  error.code = 'etag_mismatch';
+  throw error;
+}
 function validNote(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)
     || Object.keys(input).sort().join(',') !== 'id,text,version') throw new Error('note_fields');
@@ -17,7 +23,7 @@ function validNote(input) {
     || Object.keys(input.text).sort().join(',') !== [...LANGS].sort().join(',')) throw new Error('invalid_note');
   for (const lang of LANGS) {
     const value = input.text[lang];
-    if (typeof value !== 'string' || !value.trim() || value.length > 4000 || /[\u0000-\u001f\u007f]/u.test(value)) throw new Error('invalid_note');
+    if (typeof value !== 'string' || !value.trim() || value.length > 4000 || /[\u0000-\u0009\u000b-\u000c\u000e-\u001f\u007f]/u.test(value)) throw new Error('invalid_note');
   }
   return { id: input.id, version: input.version, text: Object.fromEntries(LANGS.map(lang => [lang, input.text[lang].trim()])) };
 }
@@ -46,6 +52,12 @@ class ConsoleStore {
     return record ? { id: record.id, scopes: record.scopes } : null;
   }
   credentials() { return this.data.credentials.map(({ id, scopes, expiresAt, createdAt, revokedAt }) => ({ id, scopes, expiresAt, createdAt, revokedAt })); }
+  async recordIntent(actor, action) {
+    // Write before committing. This record describes an attempted action even if
+    // the subsequent atomic rename fails.
+    await fs.mkdir(path.dirname(this.audit), { recursive: true, mode: 0o700 });
+    await fs.appendFile(this.audit, JSON.stringify({ at: new Date().toISOString(), actor, action, phase: 'prepared' }) + '\n', { mode: 0o600 });
+  }
   async mutate(actor, action, fn) {
     let release;
     const preceding = this.tail;
@@ -58,11 +70,10 @@ class ConsoleStore {
       const temp = `${this.file}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
       try {
         await fs.writeFile(temp, JSON.stringify(next) + '\n', { flag: 'wx', mode: 0o600 });
+        await this.recordIntent(actor, action);
         await fs.rename(temp, this.file);
       } catch (error) { await fs.rm(temp, { force: true }); throw error; }
       this.data = next;
-      // Audit contains only actor and action identifiers, never token material or note bodies.
-      await fs.appendFile(this.audit, JSON.stringify({ at: new Date().toISOString(), actor, action }) + '\n', { mode: 0o600 });
       return result;
     } finally { release(); }
   }
@@ -88,7 +99,7 @@ class ConsoleStore {
   }
   async draft(actor, input, etag) {
     return this.mutate(actor, `note:draft:${input?.id || 'invalid'}`, data => {
-      if (etag !== makeEtag(data.notes)) throw Error('etag_mismatch');
+      requireNotesEtag(data.notes, etag);
       const note = validNote(input);
       const index = data.notes.findIndex(item => item.id === note.id);
       if (index < 0 && data.notes.length >= MAX_NOTES) throw Error('notes_limit');
@@ -99,7 +110,7 @@ class ConsoleStore {
   }
   async publish(actor, id, etag) {
     return this.mutate(actor, `note:publish:${id}`, data => {
-      if (etag !== makeEtag(data.notes)) throw Error('etag_mismatch');
+      requireNotesEtag(data.notes, etag);
       const note = data.notes.find(item => item.id === id && item.status === 'draft');
       if (!note) throw Error('not_found');
       note.status = 'published'; note.publishedAt = new Date().toISOString();

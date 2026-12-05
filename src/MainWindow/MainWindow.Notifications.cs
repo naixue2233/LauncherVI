@@ -38,6 +38,8 @@ public sealed partial class MainWindow
             primaryButtonText: _text.Get("errorDialogCopy"),
             closeButtonText: _text.Get("errorDialogClose"),
             defaultButton: ContentDialogButton.Close);
+        // Esc / 「关闭」= 取消这次提示，发返回音效；「复制」是操作，不接。
+        AttachDialogBackSound(dialog);
 
         _errorDialogOpen = true;
         try

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.Windows.ApplicationModel.DynamicDependency;
 
 namespace LauncherVI;
 
@@ -15,28 +16,34 @@ namespace LauncherVI;
 /// </summary>
 public static class Program
 {
-    private const string RuntimePackagePrefix = "Microsoft.WindowsAppRuntime.1.8";
-
-    /// <summary>
-    /// 工程引用的 WindowsAppSDK 1.8.260804001 要求的运行时下限；
-    /// 低于它的包 WinAppSDK 的 bootstrapper 会直接拦下来。
-    /// </summary>
-    private static readonly Version RuntimeMinimumVersion = new(8000, 921, 1539, 0);
-    /// <summary>
-    /// 按 SDK 版本取（不是 /latest）：/latest 至今仍指向 1.8.260710，
-    /// 它装的 Main / DDLM 只有 8000.921.1539.0，不够本工程需要的 8000.946.1701.0。
-    /// </summary>
     private const string RuntimeDownloadUrl =
-        "https://download.microsoft.com/download/712421b4-6f72-47fc-acb8-2ebf030b2260/WindowsAppRuntimeInstall-x64.exe";
+        "https://aka.ms/windowsappsdk/1.8/1.8.260710003/windowsappruntimeinstall-x64.exe";
 
     [STAThread]
     private static int Main(string[] args)
     {
-        if (!HasWindowsAppRuntime(out string runtimeState))
+#if !LAUNCHER_SELF_CONTAINED
+        try
         {
-            return ReportMissingRuntime(runtimeState);
+            if (!Bootstrap.TryInitialize(Microsoft.WindowsAppSDK.Release.MajorMinor,
+                    Microsoft.WindowsAppSDK.Release.VersionTag,
+                    new PackageVersion(Microsoft.WindowsAppSDK.Runtime.Version.UInt64),
+                    Bootstrap.InitializeOptions.None, out int error))
+                return ReportMissingRuntime($"0x{error:X8}");
         }
+        catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            return ReportMissingRuntime(error.Message);
+        }
+#endif
 
+        return RunApp();
+    }
+
+    // Keep WinUI type resolution out of Main until the framework is on the package graph.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static int RunApp()
+    {
         try
         {
             WinRT.ComWrappersSupport.InitializeComWrappers();
@@ -58,60 +65,6 @@ public static class Program
         }
     }
 
-    /// <summary>
-    /// 当前机器上的 Windows App Runtime 1.8 够不够用。
-    /// <para>
-    /// 以前只比包名前缀，于是「装了个更旧的 1.8」会被判成就绪，启动器起来之后由 WinAppSDK
-    /// 自己弹「Required components of the Windows App Runtime are missing」—— 那句话对用户
-    /// 没有任何可操作信息。现在按版本比，并且要求三块同时在：框架包、DDLM、Main 包。
-    /// </para>
-    /// </summary>
-    private static bool HasWindowsAppRuntime() => HasWindowsAppRuntime(out _);
-
-    /// <summary>
-    /// 顺带把「查到了什么」带出来：弹窗里直接显示。否则每次只收到一句「缺运行时」，
-    /// 还得让用户翻日志才知道是框架旧、DDLM 旧，还是根本没装。
-    /// </summary>
-    private static bool HasWindowsAppRuntime(out string state)
-    {
-        try
-        {
-            bool framework = false, ddlm = false, main = false;
-            var seen = new List<string>();
-            var manager = new Windows.Management.Deployment.PackageManager();
-            foreach (var package in manager.FindPackagesForUser(string.Empty))
-            {
-                string name = package.Id.Name;
-                var id = package.Id.Version;
-                var version = new Version(id.Major, id.Minor, id.Build, id.Revision);
-                bool isFramework = name.StartsWith(RuntimePackagePrefix, StringComparison.OrdinalIgnoreCase);
-                bool isDdlm = name.StartsWith("Microsoft.WinAppRuntime.DDLM.", StringComparison.OrdinalIgnoreCase);
-                bool isMain = name.StartsWith("MicrosoftCorporationII.WinAppRuntime.Main.1.8", StringComparison.OrdinalIgnoreCase);
-                if (!isFramework && !isDdlm && !isMain)
-                    continue;
-
-                seen.Add($"{(isFramework ? "framework" : isDdlm ? "ddlm" : "main")}={version}");
-                if (version < RuntimeMinimumVersion)
-                    continue;
-
-                if (isFramework) framework = true;
-                else if (isDdlm) ddlm = true;
-                else main = true;
-            }
-
-            // Main 只用于部署/修复，bootstrapper 运行时并不需要它。把它算进门禁，
-            // 会让「装了别的 1.8 版本 Main」的机器被误挡在门外。
-            state = $"下限 {RuntimeMinimumVersion}；框架={framework} DDLM={ddlm} Main={main}；已见 [{string.Join(", ", seen)}]";
-            return framework && ddlm;
-        }
-        catch (Exception)
-        {
-            // 查不出来就不拦：让它在正常的启动路径上报错，总比误报「缺运行时」好。
-            state = "查询失败（不拦）";
-            return true;
-        }
-    }
-
     /// <summary>缺运行时：问一句，愿意就打开下载页。</summary>
     private static int ReportMissingRuntime(string state)
     {
@@ -119,11 +72,11 @@ public static class Program
         string logPath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LauncherVI", "prereq.log");
         int answer = ShowMessage(
-            $"启动器需要 Windows App Runtime 1.8（{RuntimeMinimumVersion} 或更高），这台机器上缺了或者版本太旧。\n\n" +
-            $"本机检测：{state}\n\n" +
-            "如果是从安装包装的，可以重新运行一次安装包，它会自动补齐；\n" +
-            "也可以现在打开下载页手动安装，装完再启动一次。\n\n" +
-            $"补装记录：{logPath}\n\n现在就打开下载页吗？",
+            $"无法加载 Windows App Runtime 1.8（x64）。\n\n" +
+            $"Windows App SDK 诊断：{state}\n\n" +
+            "请安装或修复微软提供的 Windows App Runtime，再重新启动。\n" +
+            "官方下载地址：\n\n" +
+            $"{RuntimeDownloadUrl}\n\n补装记录：{logPath}\n\n现在就打开下载页吗？",
             "Launcher VI · 缺少运行时", okCancel);
         if (answer != 1)
             return 2;

@@ -368,6 +368,9 @@ export function startEditionThemePlayback(canvas, rawThemeBase, requestedMode, v
     lastTimestamp = timestamp;
     lastWallClock = wall;
     elapsed += step;
+    // 供宿主诊断用：时间轴实际走到哪了。宿主看不到画布，只能靠这组数字区分
+    // 「时间轴在推进、只是没显示出来」和「时间轴本身停住」。
+    globalThis.__launcherThemeState = { elapsed, sceneElapsed, step };
 
     if (mode === 'launcher') {
       render();

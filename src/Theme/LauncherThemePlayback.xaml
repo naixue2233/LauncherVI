@@ -17,7 +17,7 @@
             <SolidColorBrush x:Key="TextBrush" Color="#FFF8F7FA" />
         </ResourceDictionary>
     </UserControl.Resources>
-    <Grid x:Name="PlaybackRoot" Background="Black" Opacity="0" Tapped="PlaybackRoot_Tapped">
+    <Grid x:Name="PlaybackRoot" Background="Black" Opacity="0" IsHitTestVisible="False" Tapped="PlaybackRoot_Tapped">
         <Grid x:Name="SceneHost" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
             <Image x:Name="SceneFront" Stretch="UniformToFill" Visibility="Collapsed" />
             <Image x:Name="SceneBack" Stretch="UniformToFill" Visibility="Collapsed" Opacity="0" />

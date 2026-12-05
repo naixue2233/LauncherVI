@@ -21,6 +21,16 @@ internal sealed class VersionContractContext
     internal string UserCacheDir { get; init; } = string.Empty;
     internal string RepoSlug { get; init; } = string.Empty;
 
+    /// <summary>
+    /// 预编译并行数（0 = 让端口自己决定）。契约里写 <c>{jobs}</c> 时用它。
+    /// 以前这里没有这个占位符，`--jobs {jobs}` 会被"清掉未知占位符"那条兜底吃成空串，
+    /// 命令行上只剩一个没有值的 <c>--jobs</c>，端口直接 exit 2。
+    /// </summary>
+    internal int Jobs { get; init; }
+
+    /// <summary>预编译模式（auto/used/all）。契约里写 <c>{mode}</c> 时用它。</summary>
+    internal string Mode { get; init; } = "auto";
+
     /// <summary>用户覆盖的设置值（key → 值）；没有覆盖时用版本声明的默认值。</summary>
     internal IReadOnlyDictionary<string, string> Overrides { get; init; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -47,6 +57,9 @@ internal static class LauncherVersionContract
         text = text.Replace("{dataDir}", context.DataDir, StringComparison.OrdinalIgnoreCase);
         text = text.Replace("{userCacheDir}", context.UserCacheDir, StringComparison.OrdinalIgnoreCase);
         text = text.Replace("{repoSlug}", context.RepoSlug, StringComparison.OrdinalIgnoreCase);
+        // 0 表示"让端口自己决定"：展开成空串，由 ExpandAll 把它前面的 --jobs 一起摘掉。
+        text = text.Replace("{jobs}", context.Jobs > 0 ? context.Jobs.ToString(System.Globalization.CultureInfo.InvariantCulture) : string.Empty, StringComparison.OrdinalIgnoreCase);
+        text = text.Replace("{mode}", context.Mode, StringComparison.OrdinalIgnoreCase);
 
         if (settings is { Count: > 0 })
         {
@@ -72,8 +85,19 @@ internal static class LauncherVersionContract
         foreach (string item in items)
         {
             string expanded = Expand(item, context, settings);
-            if (expanded.Length > 0 || item.Length == 0)
+            if (expanded.Length > 0)
+            {
                 result.Add(expanded);
+                continue;
+            }
+            if (item.Length == 0)
+                continue;
+            // 纯占位符展开成空串时，别把它前面的开关留在命令行上：
+            // `shaders {gameDir} --jobs {jobs}` 在 jobs=0 时会只剩一个没有值的
+            // `--jobs`，clap 直接 exit 2 —— 群友看到的就是「预编译进程退出(代码2)」。
+            bool purePlaceholder = System.Text.RegularExpressions.Regex.IsMatch(item, @"\A\{[A-Za-z:_\-\.]+\}\z");
+            if (purePlaceholder && result.Count > 0 && result[^1].StartsWith("--", StringComparison.Ordinal))
+                result.RemoveAt(result.Count - 1);
         }
         return result;
     }
@@ -222,6 +246,67 @@ internal static class LauncherVersionContract
         }
         return env;
     }
+
+    /// <summary>
+    /// 这份契约到底需不需要外部游戏路径：参数 / 环境 / 工作目录里真的写了
+    /// <c>{gameExe}</c> 或 <c>{gameDir}</c> 才算。
+    /// <para>
+    /// 为什么只认这两个占位符：启动前预检游戏目录会把"没配游戏目录"变成一次拦截，
+    /// 而有些端口（自带上采样器、AGX 模拟、纯编辑器界面）压根不需要外部游戏，
+    /// 拦住它们等于把一个能用的端口弄坏（issue #39 复现步骤第 4 条）。
+    /// </para>
+    /// </summary>
+    internal static bool NeedsGamePath(RepositoryVersion version)
+    {
+        if (ReferencesGamePlaceholder(version.Launch.Arguments)
+            || ReferencesGamePlaceholder(version.Launch.Environment.Values)
+            || ReferencesGamePlaceholder(version.Launch.WorkingDirectory)
+            || ReferencesGamePlaceholder(version.ShaderCache.DefaultPath))
+            return true;
+
+        if (PrecompileNeedsGamePath(version))
+            return true;
+
+        // 设置项的默认值也可能是 `{gameDir}\something`：那种端口同样需要游戏目录。
+        foreach (RepositorySetting setting in version.Settings)
+        {
+            if (ReferencesGamePlaceholder(setting.DefaultValue))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// 预编译契约自己需不需要游戏路径。预热那一段要用它：不需要外部游戏的端口，
+    /// 不能因为用户没配游戏目录就把预热跳过（跳过了又会被当成「已完成」）。
+    /// </summary>
+    internal static bool PrecompileNeedsGamePath(RepositoryVersion version)
+    {
+        if (version.ShaderCache.Precompile is not { } precompile)
+            return false;
+        return ReferencesGamePlaceholder(precompile.Arguments)
+               || ReferencesGamePlaceholder(precompile.Environment.Values)
+               || ReferencesGamePlaceholder(precompile.WorkingDirectory);
+    }
+
+    /// <summary>只要有一处（一处多值也算）写了游戏路径占位符就成立。</summary>
+    internal static bool ReferencesGamePlaceholder(IEnumerable<string>? templates)
+    {
+        if (templates is null)
+            return false;
+        foreach (string template in templates)
+        {
+            if (ReferencesGamePlaceholder(template))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool ReferencesGamePlaceholder(string? template) =>
+        !string.IsNullOrEmpty(template)
+        && (template.Contains("{gameExe}", StringComparison.OrdinalIgnoreCase)
+            || template.Contains("{gameDir}", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// 版本的启动契约：exe 取安装目录里的 entryPoint，参数/环境/工作目录按占位符展开。

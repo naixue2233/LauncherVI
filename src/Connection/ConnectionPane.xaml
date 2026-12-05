@@ -47,7 +47,7 @@
                         <Button x:Name="LatencyButton" Grid.Column="1" MinWidth="36" MinHeight="34" Padding="8,6"
                                 VerticalAlignment="Center" Click="Latency_Click" AutomationProperties.AutomationId="ConnectionLatencyButton"
                                 FocusVisualPrimaryBrush="{StaticResource ConnectionFocusBrush}" FocusVisualSecondaryBrush="{StaticResource ConnectionFocusHaloBrush}">
-                            <FontIcon FontFamily="Segoe Fluent Icons" Glyph="&#xE945;" FontSize="16" Foreground="{StaticResource ConnectionFocusBrush}" />
+                            <FontIcon FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Glyph="&#xE945;" FontSize="16" Foreground="{StaticResource ConnectionFocusBrush}" />
                         </Button>
                     </Grid>
                     <StackPanel Spacing="3">

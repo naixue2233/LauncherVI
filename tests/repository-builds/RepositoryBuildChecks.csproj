@@ -23,5 +23,7 @@
     <Compile Include="../../src/Engine/LauncherPaths.cs" Link="LauncherPaths.cs" />
     <Compile Include="../../src/Engine/LauncherInstalledBuilds.cs" Link="LauncherInstalledBuilds.cs" />
     <Compile Include="../../src/Engine/LauncherRepositoryRemoval.cs" Link="LauncherRepositoryRemoval.cs" />
+    <!-- 管线预热判据：.NET 8 下真的建目录、写文件来验「什么才算预热产物」，见 Program.cs 尾段。 -->
+    <Compile Include="../../src/Engine/LauncherPipelineWarmup.cs" Link="LauncherPipelineWarmup.cs" />
   </ItemGroup>
 </Project>

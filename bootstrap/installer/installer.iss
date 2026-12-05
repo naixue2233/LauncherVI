@@ -70,12 +70,17 @@ Name: "{autodesktop}\Launcher VI"; Filename: "{app}\LauncherVI.exe"; WorkingDir:
 
 [Run]
 ; 先补运行时（缺什么装什么），再拉起启动器
-Filename: "{app}\LauncherVI.exe"; Description: "启动 Launcher VI"; Flags: nowait postinstall skipifsilent
-
-[UninstallDelete]
-Type: filesandordirs; Name: "{app}"
+Filename: "{app}\LauncherVI.exe"; Description: "启动 Launcher VI"; Flags: nowait postinstall skipifsilent; Check: PrerequisitesReady
 
 [Code]
+var
+  RuntimeReady: Boolean;
+
+function PrerequisitesReady(): Boolean;
+begin
+  Result := RuntimeReady;
+end;
+
 // 已有安装时说明覆盖语义；静默安装不能弹框。
 function InitializeSetup(): Boolean;
 var
@@ -130,10 +135,21 @@ begin
        SW_HIDE, ewWaitUntilTerminated, resultCode);
   if Exec(ExpandConstant('{tmp}\LauncherVI.Prereq.exe'), '--check --quiet', ExpandConstant('{app}'),
           SW_HIDE, ewWaitUntilTerminated, resultCode) and (resultCode = 0) then
+  begin
+    RuntimeReady := True;
     Exit;
+  end;
 
   if not WizardSilent then
-    MsgBox('运行环境没有补齐，启动器可能会提示缺少 Windows App Runtime。' + #13#10#13#10 +
-           '可以重新运行一次安装包，或手动安装后再启动。' + #13#10 +
-           '诊断日志：' + logPath, mbError, MB_OK);
+    if MsgBox('运行环境未补齐。请手动安装缺少的组件，再从开始菜单启动 Launcher VI。' + #13#10#13#10 +
+           'Windows App Runtime 1.8 (x64)' + #13#10 +
+           'https://aka.ms/windowsappsdk/1.8/1.8.260710003/windowsappruntimeinstall-x64.exe' + #13#10#13#10 +
+           '.NET 8 桌面运行时 (x64)' + #13#10 +
+           'https://dotnet.microsoft.com/download/dotnet/8.0' + #13#10#13#10 +
+           'Visual C++ 运行库 (x64)' + #13#10 +
+           'https://aka.ms/vs/17/release/vc_redist.x64.exe' + #13#10#13#10 +
+           '诊断日志：' + logPath + #13#10#13#10 +
+           '现在打开微软 Windows App SDK 下载页面吗？', mbError, MB_YESNO) = IDYES then
+      ShellExec('open', 'https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads-archive',
+                '', '', SW_SHOWNORMAL, ewNoWait, resultCode);
 end;

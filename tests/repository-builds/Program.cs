@@ -49,6 +49,47 @@ Check(!localLaunch.UseShellExecute && localLaunch.FileName == localExePath && lo
 Check(localLaunch.Arguments.Length == 0 && localLaunch.ArgumentList.SequenceEqual(localArgs),
     "local launch passes argv without constructing a command string");
 
+// A repository .cmd is a launcher recipe: set variables become process environment,
+// and its first executable line becomes the repository EXE plus argv.
+string scriptDir = Path.Combine(removalRoot, "repository-script");
+Directory.CreateDirectory(scriptDir);
+string scriptExe = Path.Combine(scriptDir, "darner.exe");
+File.WriteAllBytes(scriptExe, []);
+string scriptPath = Path.Combine(scriptDir, "Play-Darner.cmd");
+File.WriteAllText(scriptPath, """
+    @echo off
+    setlocal
+    set "GAME=%~1"
+    if not defined GAME set "GAME=%~dp0..\GTA6\game_scarlett_master.exe"
+    for %%I in ("%GAME%") do set "GAME=%%~fI"
+    set "DARNER_GAME_DIR=%%~dpI"
+    set "DARNER_TEXTURE_NO_WAIT=1"
+    set "DARNER_RELAY=2"
+    set "DARNER_PIPELINE_WORKERS=4"
+    if not exist "%~dp0logs" mkdir "%~dp0logs"
+    "%~dp0darner.exe" run "%GAME%" --console series-s --execute > "%~dp0logs\victory.log" 2>&1
+    pause
+    """);
+string testGameExe = Path.Combine(removalRoot, "GTA6", "game.exe");
+bool parsedScript = LauncherLocalRepository.TryReadBatchScript(scriptPath, testGameExe,
+    out string scriptLaunchExe, out string[] scriptLaunchArgs, out var scriptEnvironment, out string scriptError);
+Check(parsedScript && scriptError.Length == 0 && scriptLaunchExe == scriptExe,
+    "batch launcher resolves the repository EXE relative to the script");
+Check(scriptLaunchArgs.SequenceEqual(["run", testGameExe, "--console", "series-s", "--execute"]),
+    "batch launcher keeps the repository arguments and substitutes the global game path");
+Check(scriptEnvironment.TryGetValue("DARNER_RELAY", out string? relay) && relay == "2" &&
+      scriptEnvironment.TryGetValue("DARNER_TEXTURE_NO_WAIT", out string? noWait) && noWait == "1" &&
+      scriptEnvironment.TryGetValue("DARNER_PIPELINE_WORKERS", out string? workers) && workers == "4" &&
+      scriptEnvironment.TryGetValue("GAME", out string? game) && game == testGameExe &&
+      scriptEnvironment.TryGetValue("DARNER_GAME_DIR", out string? gameDirectory) &&
+      gameDirectory == Path.GetDirectoryName(testGameExe),
+    "batch launcher captures set variables and the global game path");
+var scriptLaunch = LauncherLocalRepository.StartInfo(scriptLaunchExe, scriptLaunchArgs,
+    Path.GetDirectoryName(testGameExe), testGameExe, scriptEnvironment);
+Check(scriptLaunch.Environment["DARNER_RELAY"] == "2" && scriptLaunch.Environment["GAME"] == testGameExe &&
+      scriptLaunch.ArgumentList.SequenceEqual(scriptLaunchArgs),
+    "batch environment reaches the repository process without a command string");
+
 static string Sha256(byte[] data) => Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
 
 const string CatalogJson = """
@@ -789,6 +830,14 @@ static byte[] BuildThemePackage(string id)
 string removalGameDir = Path.Combine(removalRoot, "game");
 Directory.CreateDirectory(removalGameDir);
 Check(LauncherPaths.DataDir == removalDataDir, "the check data dir points at the temp area");
+foreach (string unsafeRoot in new[] { AppContext.BaseDirectory, Path.Combine(AppContext.BaseDirectory, "user-data") })
+{
+    bool refused = false;
+    try { LauncherPaths.EnsureDataOutsideInstallation(unsafeRoot); }
+    catch (InvalidOperationException) { refused = true; }
+    Check(refused, "an update must not swap the active data directory out of the installation");
+}
+LauncherPaths.EnsureDataOutsideInstallation(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory) + "-data");
 
 string installDir = Path.Combine(removalGameDir, "repo", "owner_name", "20261203_1", "universal");
 string shaderDir = Path.Combine(removalDataDir, "cache", "per-port", "owner-name");
@@ -879,6 +928,221 @@ using (new FileStream(lockedFile, FileMode.Open, FileAccess.Read, FileShare.None
 }
 Check(Directory.Exists(lockedDir), "the folder survives, so the registration can be kept for a retry");
 Directory.Delete(removalRoot, recursive: true);
+
+// ------------------------------------------------------------------ extras 的 source schema
+// 可选组件（DLSS / FidelityFX 这类）现在由契约声明怎么装：启动器代下（source）或端口自己的命令（command）。
+// 这里锁住解析结果，免得以后加字段把老契约读坏 —— 老契约只有 command，必须照旧能用。
+const string ExtrasJson = """
+[
+  {
+    "repo": "owner/extras",
+    "title": { "zh-CN": "extras", "en": "extras" },
+    "versions": [
+      {
+        "name": "20261204_1",
+        "builds": [
+          {
+            "id": "universal",
+            "executable": { "assetId": "a1", "fileName": "port.exe", "sizeBytes": 4, "sha256": "00" }
+          }
+        ],
+        "extras": [
+          {
+            "id": "vendor-a",
+            "target": "{dataDir}/vendor-a",
+            "marker": "a_*.dll",
+            "settingKey": "upscaler",
+            "skipWhen": ["off"],
+            "source": {
+              "kind": "zip",
+              "url": "https://example.invalid/sdk.zip",
+              "sizeBytes": 123,
+              "entries": ["*/bin/x64/*.dll", "*/license.txt"],
+              "keepLayout": false,
+              "stripPrefix": "/pkg/",
+              "dir": "Streamline"
+            }
+          },
+          {
+            "id": "vendor-b",
+            "target": "{dataDir}/vendor-b",
+            "marker": "",
+            "source": {
+              "kind": "files",
+              "files": [
+                { "url": "https://example.invalid/kits/signedbin/x.dll", "sha256": "ABC123" },
+                { "url": "https://example.invalid/kits/signedbin/y.dll", "name": "renamed.dll", "dir": "sub" }
+              ]
+            }
+          },
+          {
+            "id": "legacy",
+            "target": "{dataDir}/legacy",
+            "marker": "old.dll",
+            "command": ["get-old"]
+          },
+          { "id": "no-way", "target": "{dataDir}/no-way", "marker": "x.dll" },
+          { "id": "no-target", "marker": "x.dll", "command": ["get-x"] }
+        ]
+      }
+    ]
+  }
+]
+""";
+
+var extrasCatalog = RepositoryCatalog.Parse(ExtrasJson);
+var extrasVersion = extrasCatalog.Find("owner/extras")?.Versions
+    .FirstOrDefault(version => version.Name == "20261204_1");
+Check(extrasVersion is { Extras.Count: 3 }, "extras with no install route or no target are dropped from the contract");
+
+var zipExtra = extrasVersion!.Extras.First(extra => extra.Id == "vendor-a");
+var zip = zipExtra.Source;
+Check(zip is { Kind: "zip", IsUsable: true, Url: "https://example.invalid/sdk.zip", SizeBytes: 123, Dir: "Streamline" }
+       && zip.Entries.Count == 2,
+    "a zip source keeps url / size / entries / dir");
+Check(zip is { KeepLayout: false, StripPrefix: "pkg" },
+    "keepLayout: false and a slash-wrapped stripPrefix parse into the layout knobs");
+Check(zipExtra.Command.Count == 0 && zipExtra.IsActionable && zipExtra.Marker == "a_*.dll"
+       && zipExtra.SkipWhen.SequenceEqual(["off"]) && zipExtra.SettingKey == "upscaler",
+    "source alone is enough: marker, skipWhen and settingKey still parse next to it");
+
+var filesExtra = extrasVersion.Extras.First(extra => extra.Id == "vendor-b");
+var files = filesExtra.Source;
+Check(files is { Kind: "files", KeepLayout: true, StripPrefix: "" } && files.Files.Count == 2,
+    "a files source defaults to keeping layout and to an empty stripPrefix");
+Check(files!.Files[0].FileName == "x.dll" && files.Files[0].Sha256 == "abc123" && files.Files[0].Dir.Length == 0,
+    "a file without a name falls back to the URL's last segment and lowercases its sha256");
+Check(files.Files[1].FileName == "renamed.dll" && files.Files[1].Dir == "sub",
+    "an explicit file name and subdirectory survive parsing");
+Check(filesExtra.Marker.Length == 0 && filesExtra.IsActionable,
+    "an extras entry may leave the marker empty and rely on its declared file list");
+
+var legacyExtra = extrasVersion.Extras.First(extra => extra.Id == "legacy");
+Check(legacyExtra.Source is null && legacyExtra.Command.SequenceEqual(["get-old"]) && legacyExtra.IsActionable,
+    "an old contract with only a port command still parses and stays installable");
+
+
+// ——— 管线预热判据（Darner 部署后「完全不 warm」那次事故）———————————————
+// 端口 pipelines 目录里除了台账全是索引/输入。旧判据「有非空文件就算预热过」让玩家玩过一局
+// 就永久打上 warm 标，从此一条管线都不热。新判据是白名单：warm-done.txt 有内容，或者
+// host-pipelines.bin 晚于本次预编译的开始时间。这里按真机目录的样子一件件摆出来验。
+string warmRoot = Path.Combine(Path.GetTempPath(), "launcher-warm-checks-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(warmRoot);
+
+string WarmDir(string name)
+{
+    string dir = Path.Combine(warmRoot, name, "pipelines");
+    Directory.CreateDirectory(dir);
+    return dir;
+}
+
+void PortFile(string dir, string name, int bytes, DateTime? writtenUtc = null)
+{
+    string path = Path.Combine(dir, name);
+    File.WriteAllBytes(path, new byte[bytes]);
+    if (writtenUtc is { } written)
+        File.SetLastWriteTimeUtc(path, written);
+}
+
+// 真机现场（C:\...\ports\trustno1-darner\20261204_4\home\cache\pipelines）：
+// 三本台账 + 索引 + 锁 + adapters + hardware-*，warm-done.txt 一直是 0 字节。
+string realDir = WarmDir("real-deploy");
+PortFile(realDir, "known-pipelines.bin", 4096);
+PortFile(realDir, "known-shaders.bin", 2048);
+PortFile(realDir, "early-pipelines.txt", 900);
+PortFile(realDir, "slow-pipelines.txt", 300);
+PortFile(realDir, "static-samplers.txt", 684);
+PortFile(realDir, "adapters", 1);
+PortFile(realDir, "hardware-10de-28a0", 1);
+PortFile(realDir, "host-pipelines.lock", 0);
+PortFile(realDir, "warm-done.txt", 0);
+PortFile(realDir, "warm-bad.txt", 0);
+DateTime since = new(2026, 12, 4, 10, 1, 47, DateTimeKind.Utc);
+Check(!LauncherPipelineWarmup.Output(realDir, null).Produced,
+    "indexes, locks, adapters and sampler ledgers are not pipeline warm output");
+Check(!LauncherPipelineWarmup.Output(realDir, since).Produced,
+    "the same index-only directory stays unproduced when checked against a run start");
+
+// 玩一局时端口写出的 host-pipelines.bin：晚于本次开始才算这一轮的产物。
+string libraryDir = WarmDir("library");
+PortFile(libraryDir, "known-pipelines.bin", 4096, since);
+PortFile(libraryDir, "host-pipelines.bin", 512, since.AddMinutes(5));
+var freshLibrary = LauncherPipelineWarmup.Output(libraryDir, since);
+Check(freshLibrary.Produced && freshLibrary.Evidence == LauncherPipelineWarmup.LibraryFile,
+    "host-pipelines.bin written after the run start proves this run produced a pipeline library");
+PortFile(libraryDir, "host-pipelines.bin", 512, since.AddMinutes(-5));
+Check(!LauncherPipelineWarmup.Output(libraryDir, since).Produced,
+    "host-pipelines.bin left over from an earlier run does not prove this run produced anything");
+Check(!LauncherPipelineWarmup.Output(libraryDir, null).Produced,
+    "without a run start an old library file never counts on its own");
+PortFile(libraryDir, "host-pipelines.bin", 512, since);
+Check(!LauncherPipelineWarmup.Output(libraryDir, since).Produced,
+    "a library written exactly at the run start is not treated as newer");
+
+// 只有 warm-done.txt 有内容才是与本次运行无关的既成事实。
+string doneDir = WarmDir("warm-done");
+PortFile(doneDir, "known-pipelines.bin", 4096);
+PortFile(doneDir, "warm-done.txt", 3);
+var doneOutput = LauncherPipelineWarmup.Output(doneDir, null);
+Check(doneOutput.Produced && doneOutput.Evidence == LauncherPipelineWarmup.DoneFile,
+    "a non-empty warm-done.txt is pipeline warm output on its own");
+Check(LauncherPipelineWarmup.Output(Path.Combine(warmRoot, "missing", "pipelines"), since).Produced == false,
+    "a directory that does not exist produces nothing");
+
+// 索引指纹：大小 / 写入时间一变，上一次的 warm 记录就不再作数（P1 的失效与旧格式兼容）。
+string indexDir = WarmDir("index-stamp");
+string indexFile = Path.Combine(indexDir, "known-pipelines.bin");
+PortFile(indexDir, "known-pipelines.bin", 1024, since);
+var stamp = LauncherPipelineWarmup.IndexStamp.Read(indexDir);
+Check(stamp.Exists && stamp.Size == 1024 && stamp.WriteTicks == since.Ticks,
+    "the pipeline index fingerprint is its size plus last write time");
+var warmRecord = new LauncherPipelineWarmup.WarmRecord("20261204_4", 1, true, stamp);
+string encodedRecord = warmRecord.Encode();
+Check(LauncherPipelineWarmup.WarmRecord.TryParse(encodedRecord, out var roundTripped)
+       && roundTripped.Version == "20261204_4" && roundTripped.Attempts == 1 && roundTripped.Warmed
+       && roundTripped.Index == stamp,
+    "a warm record round-trips its version, attempts and index fingerprint");
+Check(warmRecord.IsWarmFor("20261204_4", stamp)
+       && !warmRecord.IsWarmFor("20261204_5", stamp),
+    "the fingerprint keeps the warm mark valid for one version only");
+PortFile(indexDir, "known-pipelines.bin", 1024, since.AddMinutes(3));
+var newerMtime = LauncherPipelineWarmup.IndexStamp.Read(indexDir);
+Check(newerMtime.Exists && newerMtime.Size == stamp.Size && newerMtime.WriteTicks != stamp.WriteTicks
+       && !warmRecord.IsWarmFor("20261204_4", newerMtime),
+    "playing another round (same index size, newer write time) invalidates the warm mark");
+PortFile(indexDir, "known-pipelines.bin", 2048, since.AddMinutes(3));
+var grownIndex = LauncherPipelineWarmup.IndexStamp.Read(indexDir);
+Check(grownIndex.Size == 2048 && !warmRecord.IsWarmFor("20261204_4", grownIndex),
+    "a grown pipeline index invalidates the warm mark");
+PortFile(indexDir, "known-pipelines.bin", 0, since);
+Check(LauncherPipelineWarmup.IndexStamp.Read(indexDir) == LauncherPipelineWarmup.IndexStamp.Missing,
+    "a zero-byte index is treated as missing: the port cannot read any pipeline from it");
+File.Delete(indexFile);
+Check(!LauncherPipelineWarmup.IndexStamp.Read(indexDir).Exists, "a removed index reports as missing");
+
+// 旧格式（没有指纹）还要读得出来，但不能再当「已经预热过」——那个 warm 标就是坏判据打的。
+Check(LauncherPipelineWarmup.WarmRecord.TryParse("20261204_4|0|2026-12-04T10:01:47.8024695Z|warm", out var legacyWarm)
+       && legacyWarm.Warmed && legacyWarm.Attempts == 0
+       && legacyWarm.Index == LauncherPipelineWarmup.IndexStamp.Unknown
+       && !legacyWarm.IsWarmFor("20261204_4", grownIndex),
+    "a legacy record without a fingerprint parses but no longer counts as warm");
+Check(LauncherPipelineWarmup.WarmRecord.TryParse("20261204_4|2|2026-12-04T10:01:47Z", out var legacyAttempts)
+       && !legacyAttempts.Warmed && legacyAttempts.Attempts == 2,
+    "a legacy record without the warm flag still reports its attempt count");
+Check(!LauncherPipelineWarmup.WarmRecord.TryParse("20261204_4|nope|x|warm", out _)
+       && !LauncherPipelineWarmup.WarmRecord.TryParse("", out _)
+       && !LauncherPipelineWarmup.WarmRecord.TryParse("||||", out _),
+    "malformed warm records are dropped instead of disabling pipeline warm for good");
+
+try
+{
+    Directory.Delete(warmRoot, true);
+}
+catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+{
+    // 临时目录删不掉不影响结论。
+}
+
 
 Console.WriteLine($"PASS: {passed} repository build checks");
 if (failures > 0)
@@ -1020,3 +1284,4 @@ internal sealed class InlineProgress<T> : IProgress<T>
 
     public void Report(T value) => _report(value);
 }
+

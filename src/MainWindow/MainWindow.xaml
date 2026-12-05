@@ -10,6 +10,9 @@
             <SolidColorBrush x:Key="SurfaceHoverBrush" Color="#FCF3F7" />
             <SolidColorBrush x:Key="SurfacePressedBrush" Color="#F7E4EC" />
             <SolidColorBrush x:Key="SurfaceHoverBorderBrush" Color="#DFA6BE" />
+            <SolidColorBrush x:Key="RailButtonHoverBrush" Color="#FCE4EE" />
+            <SolidColorBrush x:Key="RailButtonPressedBrush" Color="#F7C9DC" />
+            <SolidColorBrush x:Key="RailButtonHoverForegroundBrush" Color="#B1255C" />
             <SolidColorBrush x:Key="LineBrush" Color="#E8D6E1" />
             <SolidColorBrush x:Key="TextBrush" Color="#241822" />
             <SolidColorBrush x:Key="MutedBrush" Color="#6C5566" />
@@ -73,6 +76,53 @@
                     </VisualStateManager.VisualStateGroups>
                 </ContentPresenter>
             </ControlTemplate>
+            <!-- Flicker-free template for left quick-access rail buttons: removes WinUI's default
+                 BrushTransition crossfade and semi-transparent PointerOver/BorderBrush resources
+                 that trigger DirectComposition backdrop re-sampling over translucent surfaces. -->
+            <ControlTemplate x:Key="RailButtonTemplate" TargetType="Button">
+                <ContentPresenter x:Name="ContentPresenter"
+                                  Background="{TemplateBinding Background}"
+                                  Foreground="{TemplateBinding Foreground}"
+                                  BorderBrush="{TemplateBinding BorderBrush}"
+                                  BorderThickness="{TemplateBinding BorderThickness}"
+                                  CornerRadius="{TemplateBinding CornerRadius}"
+                                  Padding="{TemplateBinding Padding}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                  Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}">
+                    <VisualStateManager.VisualStateGroups>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="PointerOver">
+                                <Storyboard>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource RailButtonHoverBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource RailButtonHoverForegroundBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Pressed">
+                                <Storyboard>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource RailButtonPressedBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                    <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                        <DiscreteObjectKeyFrame KeyTime="0" Value="{StaticResource RailButtonHoverForegroundBrush}" />
+                                    </ObjectAnimationUsingKeyFrames>
+                                </Storyboard>
+                            </VisualState>
+                            <VisualState x:Name="Disabled">
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Opacity" To="0.45" Duration="0" />
+                                </Storyboard>
+                            </VisualState>
+                        </VisualStateGroup>
+                    </VisualStateManager.VisualStateGroups>
+                </ContentPresenter>
+            </ControlTemplate>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
@@ -88,7 +138,7 @@
                     <ColumnDefinition x:Name="CaptionInset" Width="0" />
                 </Grid.ColumnDefinitions>
                 <StackPanel x:Name="TitleBarContent" Orientation="Horizontal" Spacing="11" VerticalAlignment="Center" Margin="26,0,0,0">
-                    <TextBlock Text="Launcher VI" Foreground="{StaticResource TextBrush}" FontSize="22" FontWeight="SemiBold" />
+                    <TextBlock Foreground="{StaticResource TextBrush}" FontSize="22" FontWeight="SemiBold" AutomationProperties.Name="Launcher VI"><Run Text="Launcher " /><Run Text="VI" Foreground="{StaticResource GreetingAccentBrush}" /></TextBlock>
                     <Border x:Name="VersionBadge" VerticalAlignment="Center" Padding="6,3" CornerRadius="4" Background="{StaticResource BadgeBrush}">
                         <TextBlock x:Name="VersionBadgeText" Text="v0.1.1.0" Foreground="{StaticResource MutedBrush}" FontSize="10" FontWeight="Medium" />
                     </Border>
@@ -136,12 +186,32 @@
           <Grid x:Name="BackdropLayer" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
               <Image x:Name="BackdropImage" Stretch="UniformToFill" />
           </Grid>
+          <Grid x:Name="BrandArtwork" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Visibility="Collapsed">
+              <Viewbox Stretch="Uniform" HorizontalAlignment="Right" VerticalAlignment="Center" MaxWidth="780"
+                       Width="{Binding ActualWidth, ElementName=BrandArtwork}">
+                  <Canvas Width="780" Height="570">
+                      <Ellipse Canvas.Left="134" Canvas.Top="18" Width="532" Height="532" Stroke="{StaticResource LineBrush}" Opacity="0.62" />
+                      <Ellipse Canvas.Left="152" Canvas.Top="36" Width="496" Height="496" Stroke="{StaticResource LineBrush}" Opacity="0.24" />
+                      <Path Data="M 174,237 A 232,232 0 0 1 375,56" Stroke="{StaticResource GreetingAccentBrush}" StrokeThickness="2" Opacity="0.85" />
+                      <Path Data="M 625,359 A 237,237 0 0 1 513,489" Stroke="{StaticResource GreetingAccentBrush}" Opacity="0.45" />
+                      <Path Data="M 121,284 H 130 M 670,284 H 679 M 400,5 V 14" Stroke="{StaticResource MutedBrush}" Opacity="0.38" />
+                      <Path Data="M 264,161 H 310 L 363,322 L 416,161 H 462 L 382,394 H 344 Z M 490,161 H 536 V 394 H 490 Z"
+                            Fill="{StaticResource AccentBrush}" Stroke="{StaticResource GreetingAccentBrush}" Opacity="0.16" />
+                  </Canvas>
+              </Viewbox>
+          </Grid>
           <!-- 首屏主内容直接随窗口首次绘制显示，避免启动时先闪出一帧纯白空窗再加载。 -->
           <Viewbox x:Name="ScaledViewport" Stretch="Fill" StretchDirection="Both">
             <Grid x:Name="ScaledContent" Width="1280" Height="720" UseLayoutRounding="False"
                   SizeChanged="DashboardCardsViewport_SizeChanged" Loaded="DashboardCards_Loaded">
               <Grid x:Name="Stage">
 
+            <!-- 插件提供的实时界面挂在这里（画布插件接管整块舞台）。 -->
+            <ContentControl x:Name="PluginSurfaceHost" Canvas.ZIndex="1" Visibility="Collapsed"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
+                            AutomationProperties.AutomationId="PluginSurfaceHost" />
             <Grid x:Name="DashboardCardsHost" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="31,22,0,0"
                   Width="300" MaxHeight="326" Visibility="Collapsed" IsHitTestVisible="True"
                   AutomationProperties.AutomationId="DashboardCardsHost">
@@ -155,7 +225,7 @@
                     </StackPanel>
                 </ScrollViewer>
             </Grid>
-            <Grid x:Name="BottomDock" VerticalAlignment="Bottom" Margin="31,0,22,22" ColumnSpacing="14" RowSpacing="18">
+            <Grid x:Name="BottomDock" Canvas.ZIndex="2" VerticalAlignment="Bottom" Margin="31,0,22,22" ColumnSpacing="14" RowSpacing="18">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -251,8 +321,8 @@
                       HorizontalAlignment="Right" VerticalAlignment="Bottom"
                       ColumnSpacing="8" RowSpacing="8" XYFocusKeyboardNavigation="Enabled">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="42" />
-                        <RowDefinition Height="66" />
+                        <RowDefinition Height="46" />
+                        <RowDefinition Height="74" />
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="60" />
@@ -273,7 +343,12 @@
                             FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                             AutomationProperties.AutomationId="SettingsButton" RenderTransformOrigin="0.5,0.5" Click="SettingsButton_Click">
                         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
-                        <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="21" />
+<FontIcon x:Name="SettingsGearIcon" Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="21"
+                                  RenderTransformOrigin="0.5,0.5">
+                            <FontIcon.RenderTransform>
+                                <RotateTransform x:Name="SettingsGearRotation" />
+                            </FontIcon.RenderTransform>
+                        </FontIcon>
                     </Button>
 
                     <!-- 画面参数入口：取代原来的「更多」按钮。箭头朝左指向启动按钮，
@@ -311,11 +386,16 @@
                             </Button.Resources>
                             <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
                             <StackPanel Spacing="3" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <!-- 闪电 = 这一步包含着色器编译（部署/切换看开关，启动看缓存是否已编译完） -->
+                                <!-- 两种图标共用一个 FontIcon：
+                                     闪电 = 这一步包含着色器编译（部署/切换看开关，启动看缓存是否已编译完）；
+                                     文件夹 = 还没选游戏目录，这个按钮此刻是「选择游戏目录」。
+                                     字体栈按 agent.md 写全（Win11 Fluent / Win10 MDL2 由运行时覆盖）；
+                                     不带 Tag="KeepLegacyIconFont"：文件夹在两种字体里都是文件夹，不需要钉死。 -->
                                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                     <FontIcon x:Name="LaunchGlyph" Glyph="&#xE945;" FontSize="15" Visibility="Collapsed"
+                                              FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
                                               AutomationProperties.AccessibilityView="Raw" />
-                                    <TextBlock x:Name="LaunchLabel" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center"
+                                    <TextBlock x:Name="LaunchLabel" FontSize="21" FontWeight="SemiBold" HorizontalAlignment="Center"
                                                TextTrimming="CharacterEllipsis" MaxLines="1" />
                                 </StackPanel>
                                 <TextBlock x:Name="LaunchHint" FontSize="10" Opacity="0.82" HorizontalAlignment="Center"
@@ -364,7 +444,9 @@
         <Grid x:Name="SettingsRail" Grid.Row="1" Width="80" HorizontalAlignment="Left" VerticalAlignment="Stretch"
               Canvas.ZIndex="10" Visibility="Collapsed" Opacity="0" IsHitTestVisible="False">
             <Grid.RenderTransform><TranslateTransform x:Name="SettingsRailTranslation" X="-14" /></Grid.RenderTransform>
-            <Grid.Background><AcrylicBrush x:Name="SettingsRailAcrylic" TintColor="#FF131724" TintOpacity="0.84" TintLuminosityOpacity="0.90" FallbackColor="#F2131724" /></Grid.Background>
+            <!-- Separate non-interactive surface layer behind the rail controls so pointer hover states
+                 on rail buttons never invalidate a backdrop brush attached to their ancestor Grid. -->
+            <Border x:Name="SettingsRailSurface" IsHitTestVisible="False" />
             <Border x:Name="SettingsRailBorder" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
                 <Grid>
                     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -380,6 +462,7 @@
                                 Margin="0,0,0,2" />
                         <Button x:Name="SettingsRailButton" Width="62" Height="48" Padding="0" Background="Transparent" BorderThickness="0"
                                 Foreground="{StaticResource MutedBrush}" CornerRadius="10"
+                                Template="{StaticResource RailButtonTemplate}"
                                 UseSystemFocusVisuals="False"
                                 FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                                 AutomationProperties.AutomationId="SettingsRailButton"
@@ -396,5 +479,13 @@
         </Grid>
         <!-- The player has its own viewport; the launcher shell can fade and resize independently. -->
         <local:LauncherThemePlayback x:Name="ThemePlayback" Grid.Row="1" Canvas.ZIndex="20" />
+        <!--
+          插件浮层（弹幕这类盖在整窗上的东西）。层级高于主题播放层，低于不占地方；
+          鼠标默认穿透，只有插件明确要点击时才打开（见 MainWindow.Overlay.cs）。
+        -->
+        <Canvas x:Name="PluginOverlayHost" Grid.Row="1" Canvas.ZIndex="25"
+                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                IsHitTestVisible="False" Visibility="Collapsed"
+                AutomationProperties.AutomationId="PluginOverlayHost" />
     </Grid>
 </Window>

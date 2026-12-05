@@ -41,8 +41,13 @@ param(
     [ValidateSet('mirror', 'release', 'verify')]
     [string]$Action,
 
-    # release 用：版本号，形如 0.1.2.3 或 0.1.0-alpha.1
+    # release 用：四段版本号，决定包名（LauncherVI-Setup-0.2.0.1.exe / LauncherVI-0.2.0.1.zip）
     [string]$Version = '',
+
+    # release 用：发布标签，决定 tag 与显示名（例 0.2.0-alpha.1 → tag v0.2.0-alpha.1）。
+    # 留空 = 与 -Version 相同。两者分开是因为包名必须是四段（更新助手按正则校验），
+    # 而给人看的标签带预发布后缀。
+    [string]$Label = '',
 
     [string]$Owner = 'KitamaruRamito',
     [string]$RepoName = 'LauncherVI',
@@ -512,7 +517,8 @@ function Invoke-Mirror {
 # ── Action: release ─────────────────────────────────────────────────────────
 function Invoke-Release {
     if (-not $Version) { throw "-Action release 需要 -Version，例如 -Version 0.1.2.3" }
-    $tagName = "v$Version"
+    # 标签优先：tag 用发布标签，包名/清单仍用四段版本。
+    $tagName = "v" + $(if ($Label) { $Label } else { $Version })
 
     $setup = Join-Path $publish "setup\LauncherVI-Setup-$Version.exe"
     $zip = Join-Path $publish "feed\LauncherVI-$Version.zip"
@@ -538,7 +544,9 @@ function Invoke-Release {
     elseif ($Prerelease) { $isPre = $true }
     else { $isPre = ($Version -match '-') }
     $isDraft = [bool]$Draft
-    $releaseTitle = if ($Title) { $Title } else { "LauncherVI $Version" }
+    # 标题用标签（给人看），包名仍用四段版本。
+    $displayName = if ($Label) { $Label } else { $Version }
+    $releaseTitle = if ($Title) { $Title } else { "LauncherVI $displayName" }
 
     Write-Step "站点 $apiBase"
     $site = Get-SiteInfo

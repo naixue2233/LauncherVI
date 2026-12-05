@@ -232,7 +232,20 @@
       "settingKey": "dlss",
       "skipWhen": [
         "off"
-      ]
+      ],
+      "source": {
+        "kind": "zip",
+        "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+        "entries": [
+          "**/bin/x64/sl.*.dll",
+          "**/bin/x64/nvngx_*.dll",
+          "**/bin/x64/*license*.txt",
+          "**/license.txt"
+        ],
+        "keepLayout": true,
+        "dir": "Streamline",
+        "sizeBytes": 275830000
+      }
     }
   ]
 }

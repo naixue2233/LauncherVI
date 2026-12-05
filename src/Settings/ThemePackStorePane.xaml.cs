@@ -361,6 +361,10 @@ public sealed partial class ThemePackStorePane : UserControl
             active.Visibility = Visibility.Collapsed;
         }
 
+        // 这一行是代码 new 出来的，静态遍历主树时它还不存在：建完就地补一次圆角，
+        // 直角档（Win10）下卡片与按钮才不会还是圆的。
+        LauncherCornerStyle.Sweep(card);
+
         return card;
     }
 

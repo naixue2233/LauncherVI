@@ -84,6 +84,9 @@ internal static class LauncherLaunch
             DataDir = LauncherPaths.DataDir,
             UserCacheDir = LauncherPaths.CacheDir,
             RepoSlug = LauncherPaths.RepoSegment(installed.Repo),
+            // 预编译并行数：契约里可以写 {jobs}，0 表示让端口自己决定（展开为空并摘掉 --jobs）。
+            Jobs = settings.Precompile.Jobs,
+            Mode = settings.Precompile.Mode,
             Overrides = LauncherVersionContract.BuildLaunchOverrides(
                 version, settings.LaunchProfileFor(installed.Repo), globalParams),
         };

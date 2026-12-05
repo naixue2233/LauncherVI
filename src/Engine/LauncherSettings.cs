@@ -109,6 +109,14 @@ internal sealed class PrecompileSettings
     /// 管线那一半（几万条）再也补不上。尝试次数一边允许补跑，一边挡住"每次启动都空跑一遍"。
     /// </summary>
     public Dictionary<string, string> PipelineWarm { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// 这个版本没有预编译可做：仓库 → 版本。
+    /// 契约里 <c>shaderCache.supported=false</c> 且适配器也没声明 preload 时记一笔，
+    /// 免得「已编译」标记永远写不进去、启动按钮永远停在「编译着色器」。
+    /// 与 <see cref="Compiled"/> 分开：一个是"跑完了"，一个是"没得跑"。
+    /// </summary>
+    public Dictionary<string, string> Unsupported { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed class BuildSettings
@@ -160,6 +168,7 @@ internal sealed class UiSettings
     public string SelectedRepo { get; set; } = string.Empty;
     public string CustomRepositoryExecutable { get; set; } = string.Empty;
     public string[] CustomRepositoryArguments { get; set; } = [];
+    public Dictionary<string, string> CustomRepositoryEnvironment { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>上次在仓库面板里选中的构建日期（版本名，例如 <c>20261203_1</c>）。</summary>
     public string SelectedVersion { get; set; } = string.Empty;
@@ -252,6 +261,7 @@ internal sealed class SaveSettings
     public int KeepBackups { get; set; } = 10;
     public string ActiveSlot { get; set; } = string.Empty;
     public Dictionary<string, string> ActiveSlots { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> PendingSlotSources { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public bool ApplyOnLaunch { get; set; }
 }
 
@@ -291,28 +301,79 @@ internal sealed class LauncherSettings
     public Dictionary<string, string> SeenVersions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public LaunchStats Stats { get; set; } = new();
 
+    /// <summary>
+    /// 选过游戏目录了吗？只判「选没选」，不判目录里有没有游戏程序（那是
+    /// <see cref="LauncherRuntime.GameReady"/>）。设置页的禁用态与主界面按钮的三态都读这一个判断。
+    /// </summary>
+    [JsonIgnore]
+    internal bool HasGameDirectory => !string.IsNullOrWhiteSpace(GameDir);
+
+    /// <summary>仓库位置的默认值：游戏位置下的 repo 子目录。没选游戏目录就没有默认位置（空串）。</summary>
+    internal static string DefaultDeployRootFor(string? gameDir) =>
+        string.IsNullOrWhiteSpace(gameDir) ? string.Empty : Path.Combine(gameDir.Trim(), "repo");
+
+    /// <summary>着色器位置的默认值：游戏位置下的 cache 子目录。没选游戏目录就没有默认位置（空串）。</summary>
+    internal static string DefaultShaderRootFor(string? gameDir) =>
+        string.IsNullOrWhiteSpace(gameDir) ? string.Empty : Path.Combine(gameDir.Trim(), "cache");
+
     // 仓库位置：留空时默认放在游戏位置下的 repo 子目录；每个项目、每个版本再各自建子目录。
+    // 没选游戏目录时既没有"留空默认值"，也不回落到数据目录（<数据目录>\ports 在默认安装下就是
+    // C:\Users\…\AppData\Local\LauncherVI\ports）：还没定就是没有路径，落盘前由调用方拦下
+    // （LauncherDeploy 的绝对路径检查、RepositoryDownloader 的目录检查）。
     [JsonIgnore]
     internal string EffectivePortsDir => !string.IsNullOrWhiteSpace(DeployRoot)
         ? DeployRoot
-        : !string.IsNullOrWhiteSpace(GameDir) ? Path.Combine(GameDir, "repo") : LauncherPaths.DefaultPortsDir;
+        : DefaultDeployRootFor(GameDir);
 
-    // 着色器位置：留空时默认放在游戏位置下的 cache 子目录。
+    // 着色器位置：留空时默认放在游戏位置下的 cache 子目录；没选游戏目录时同样是空。
     // 注意这只是「用户填了什么/沿用的老位置」这一个层面的值：端口真正读写的缓存根由
     // LauncherPrecompile.PortCacheDir 决定（留空时是启动器数据目录下的私有根）。
     // 这里保留旧语义，是因为仓库管理页还要用它把老目录列出来给用户清。
     [JsonIgnore]
     internal string EffectiveShaderDir => !string.IsNullOrWhiteSpace(ShaderRoot)
         ? ShaderRoot
-        : !string.IsNullOrWhiteSpace(GameDir) ? Path.Combine(GameDir, "cache") : LauncherPaths.CacheDir;
+        : DefaultShaderRootFor(GameDir);
 
-    /// <summary>某个项目某个版本的仓库子目录（下载与安装都写在这里）。</summary>
-    internal string RepoDirFor(string repo, string version, string buildId) =>
-        Path.Combine(EffectivePortsDir, LauncherPaths.RepoSegment(repo), version, buildId);
+    /// <summary>
+    /// 选一个游戏目录：清空时只清目录与程序名（已经填过的存储位置不动，重选后照样沿用）；
+    /// 选了目录时把「仓库位置 / 着色器位置」里**还没设过**的那两项定位到游戏目录下的默认位置，
+    /// 用户手动改过的一律不覆盖。返回是否改动了存储位置（调用方据此决定要不要写盘/刷新）。
+    /// </summary>
+    internal bool SetGameDirectory(string? gameDir)
+    {
+        string cleaned = (gameDir ?? string.Empty).Trim();
+        GameDir = cleaned;
+        GameExe = cleaned.Length > 0 ? LauncherScan.GameExeName : string.Empty;
+        if (cleaned.Length == 0)
+            return false;
 
-    /// <summary>某个项目某个版本的着色器子目录。</summary>
-    internal string ShaderDirFor(string repo, string version) =>
-        Path.Combine(EffectiveShaderDir, LauncherPaths.RepoSegment(repo), version);
+        bool changed = false;
+        if (string.IsNullOrWhiteSpace(DeployRoot))
+        {
+            DeployRoot = DefaultDeployRootFor(cleaned);
+            changed = true;
+        }
+        if (string.IsNullOrWhiteSpace(ShaderRoot))
+        {
+            ShaderRoot = DefaultShaderRootFor(cleaned);
+            changed = true;
+        }
+        return changed;
+    }
+
+    /// <summary>某个项目某个版本的仓库子目录（下载与安装都写在这里）；仓库位置没定时是空串。</summary>
+    internal string RepoDirFor(string repo, string version, string buildId)
+    {
+        string root = EffectivePortsDir;
+        return root.Length == 0 ? string.Empty : Path.Combine(root, LauncherPaths.RepoSegment(repo), version, buildId);
+    }
+
+    /// <summary>某个项目某个版本的着色器子目录；着色器位置没定时是空串。</summary>
+    internal string ShaderDirFor(string repo, string version)
+    {
+        string root = EffectiveShaderDir;
+        return root.Length == 0 ? string.Empty : Path.Combine(root, LauncherPaths.RepoSegment(repo), version);
+    }
 
     /// <summary>某个仓库的启动配置；没存过就返回空表，全部走 version.json 的默认值。</summary>
     internal IReadOnlyDictionary<string, string> LaunchProfileFor(string repo) =>
@@ -428,6 +489,31 @@ internal sealed class LauncherSettings
         && Precompile.Compiled.TryGetValue(repo, out string? marked)
         && marked.StartsWith(version + "|", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// 这个版本压根没有预编译这回事（契约里 supported=false、适配器也没有）。
+    /// <para>
+    /// 必须单独记一笔：不记的话「已编译」标记永远写不进去，启动按钮就永远停在
+    /// 「编译着色器」，点了也只是跳过 —— 群友反馈的「卡在编译着色器进不去游戏」就是这个。
+    /// 和 <see cref="Compiled"/> 分开放，是因为语义不同：一个是"跑完了"，一个是"没得跑"。
+    /// </para>
+    /// </summary>
+    internal bool IsPrecompileUnsupported(string repo, string version) =>
+        repo.Length > 0 && version.Length > 0
+        && Precompile.Unsupported.TryGetValue(repo, out string? marked)
+        && string.Equals(marked, version, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>记下「这个版本没有预编译」，让启动判定不再卡在编译阶段。</summary>
+    internal void MarkPrecompileUnsupported(string repo, string version)
+    {
+        if (repo.Length == 0 || version.Length == 0)
+            return;
+        Precompile.Unsupported[repo] = version;
+    }
+
+    /// <summary>着色器可以直接用了：翻译完了，或者压根不需要。</summary>
+    internal bool ShadersUsable(string repo, string version) =>
+        IsShaderCompiled(repo, version) || IsPrecompileUnsupported(repo, version);
+
     /// <summary>预编译成功时打标，供启动按钮与后续启动判断。</summary>
     internal void MarkShaderCompiled(string repo, string version)
     {
@@ -444,10 +530,13 @@ internal sealed class LauncherSettings
         if (version.Length == 0)
         {
             Precompile.Compiled.Remove(repo);
+            // 版本未知时一并清掉「无需预热」：新版本可能就带上契约了。
+            Precompile.Unsupported.Remove(repo);
             return;
         }
         if (IsShaderCompiled(repo, version))
             Precompile.Compiled.Remove(repo);
+        Precompile.Unsupported.Remove(repo);
     }
 
     /// <summary>
@@ -463,40 +552,51 @@ internal sealed class LauncherSettings
     /// </summary>
     internal static bool SkipNextWarmAttemptCredit { get; set; }
 
-    /// <summary>一条预热记录解出来的三件事：属于哪个版本、自动试过几次、是否真的产出过。</summary>
-    private readonly record struct PipelineWarmMark(string Version, int Attempts, bool Warmed);
-
     // 记录格式与 Compiled 保持同一路子（"版本|…"），坏串一律当没记过：宁可多试一次，
-    // 也不要因为一串手改坏的字符把管线预热永久关掉。
-    private static bool TryParsePipelineWarmMark(string? raw, out PipelineWarmMark mark)
+    // 也不要因为一串手改坏的字符把管线预热永久关掉。格式与判定在 LauncherPipelineWarmup 里
+    // （纯逻辑，测试工程直接编它）；这边只负责把它接到设置上。
+    private static bool TryParsePipelineWarmMark(string? raw, out LauncherPipelineWarmup.WarmRecord mark) =>
+        LauncherPipelineWarmup.WarmRecord.TryParse(raw, out mark);
+
+    private static string EncodePipelineWarmMark(string version, int attempts, bool warmed,
+        LauncherPipelineWarmup.IndexStamp index) =>
+        new LauncherPipelineWarmup.WarmRecord(version, attempts, warmed, index).Encode();
+
+    /// <summary>端口缓存里那本管线索引现在的指纹（大小 + 写入时间）。</summary>
+    internal LauncherPipelineWarmup.IndexStamp CurrentPipelineIndex(string repo) =>
+        LauncherPipelineWarmup.IndexStamp.Read(PipelineWarmupDir(repo));
+
+    /// <summary>上次记账时那本索引的指纹；没记过、换了版本、老格式都是 <c>Unknown</c>。</summary>
+    internal LauncherPipelineWarmup.IndexStamp RecordedPipelineIndex(string repo, string version)
     {
-        mark = default;
-        if (string.IsNullOrWhiteSpace(raw))
-            return false;
-        string[] parts = raw.Split('|');
-        if (parts.Length < 2)
-            return false;
-        string version = parts[0].Trim();
-        if (version.Length == 0
-            || !int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int attempts))
-            return false;
-        mark = new PipelineWarmMark(version, Math.Clamp(attempts, 0, 99),
-            parts.Length >= 4 && string.Equals(parts[3], "warm", StringComparison.OrdinalIgnoreCase));
-        return true;
+        if (repo.Length == 0 || version.Length == 0)
+            return LauncherPipelineWarmup.IndexStamp.Unknown;
+        return Precompile.PipelineWarm.TryGetValue(repo, out string? raw)
+               && TryParsePipelineWarmMark(raw, out var mark)
+               && string.Equals(mark.Version, version, StringComparison.OrdinalIgnoreCase)
+            ? mark.Index
+            : LauncherPipelineWarmup.IndexStamp.Unknown;
     }
 
-    private static string EncodePipelineWarmMark(string version, int attempts, bool warmed) =>
-        $"{version}|{attempts}|{DateTime.UtcNow:o}{(warmed ? "|warm" : string.Empty)}";
+    /// <summary>端口的管线目录（索引、台账、管线库都在这一个目录里）。</summary>
+    internal string PipelineWarmupDir(string repo) =>
+        Path.Combine(LauncherPrecompile.PortCacheDir(this, repo), "pipelines");
 
-    /// <summary>这个仓库的这个版本，端口是不是真的产出过管线清单/管线库（与着色器翻译无关）。</summary>
+    /// <summary>
+    /// 这个仓库的这个版本，端口是不是真的产出过管线（与着色器翻译无关）。
+    /// <para>
+    /// 只有「打过 warm 标、且当时的索引指纹和现在一样」才算。索引变了（又玩了一局、
+    /// 解锁了新管线）就不算 —— 那种情况本就该再补一次。老格式的记录没有指纹，
+    /// 一律当没预热过：它们那个 warm 标就是「目录里有非空文件」这条坏判据打上去的。
+    /// </para>
+    /// </summary>
     internal bool IsPipelineWarm(string repo, string version)
     {
         if (repo.Length == 0 || version.Length == 0)
             return false;
         return Precompile.PipelineWarm.TryGetValue(repo, out string? raw)
                && TryParsePipelineWarmMark(raw, out var mark)
-               && mark.Warmed
-               && string.Equals(mark.Version, version, StringComparison.OrdinalIgnoreCase);
+               && mark.IsWarmFor(version, CurrentPipelineIndex(repo));
     }
 
     /// <summary>这个版本已经自动试过几次管线预热；换版本、没记过都算 0。</summary>
@@ -529,30 +629,35 @@ internal sealed class LauncherSettings
         if (SkipNextWarmAttemptCredit)
         {
             // 一次性信号：读完就清掉，别让下一次真正的空跑也白得一次免计。
+            // 也不记索引指纹：这一趟目录里本来就没有索引，等它真的出现时才算「变了」。
             SkipNextWarmAttemptCredit = false;
             return PipelineWarmAttempts(repo, version);
         }
 
+        var index = CurrentPipelineIndex(repo);
         bool warmed = false;
         int attempts = 0;
         if (Precompile.PipelineWarm.TryGetValue(repo, out string? raw)
             && TryParsePipelineWarmMark(raw, out var mark)
             && string.Equals(mark.Version, version, StringComparison.OrdinalIgnoreCase))
         {
-            warmed = mark.Warmed;
             attempts = mark.Attempts;
+            // 索引没变才保留原来的 warm 标；索引变了说明有新的管线要热，旧的 warm 不再作数
+            // （留下来的话 IsPipelineWarm 会拿新索引配上老 warm，又变成「没产出也算预热过」）。
+            warmed = mark.Warmed && mark.Index == index;
         }
         attempts = Math.Min(attempts + 1, 99);
-        Precompile.PipelineWarm[repo] = EncodePipelineWarmMark(version, attempts, warmed);
+        Precompile.PipelineWarm[repo] = EncodePipelineWarmMark(version, attempts, warmed, index);
         return attempts;
     }
 
-    /// <summary>端口真的产出了管线清单时打标：之后这一版不再自动重跑预热。</summary>
+    /// <summary>端口真的产出了管线（warm-done.txt 有内容 / 本次跑出了 host-pipelines.bin）时打标。</summary>
     internal void MarkPipelineWarmed(string repo, string version)
     {
         if (repo.Length == 0 || version.Length == 0)
             return;
-        Precompile.PipelineWarm[repo] = EncodePipelineWarmMark(version, PipelineWarmAttempts(repo, version), true);
+        Precompile.PipelineWarm[repo] = EncodePipelineWarmMark(version, PipelineWarmAttempts(repo, version), true,
+            CurrentPipelineIndex(repo));
     }
 
 
@@ -732,6 +837,8 @@ internal sealed class LauncherSettings
         Saves.KeepBackups = Math.Clamp(Saves.KeepBackups, 0, 200);
         Saves.ActiveSlot = Clean(Saves.ActiveSlot);
         Saves.ActiveSlots ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Saves.PendingSlotSources = new Dictionary<string, string>(
+            Saves.PendingSlotSources ?? [], StringComparer.OrdinalIgnoreCase);
 
         Clones ??= new Dictionary<string, CloneEntry>(StringComparer.OrdinalIgnoreCase);
         Installed ??= new Dictionary<string, InstalledPort>(StringComparer.OrdinalIgnoreCase);
@@ -793,7 +900,7 @@ internal static class LauncherSettingsStore
         return new LauncherSettings().Normalize();
     }
 
-    internal static void Save(LauncherSettings settings)
+    internal static bool Save(LauncherSettings settings)
     {
         lock (Gate)
         {
@@ -802,10 +909,12 @@ internal static class LauncherSettingsStore
             try
             {
                 LauncherPaths.WriteAllTextAtomic(LauncherPaths.SettingsFile, JsonSerializer.Serialize(settings, Json));
+                return true;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 LauncherLog.Write("settings", $"写入设置失败：{error.Message}");
+                return false;
             }
         }
     }

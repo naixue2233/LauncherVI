@@ -29,7 +29,10 @@ internal static class UpdateHelperProtocol
         if (names.Count != 0) throw new InvalidDataException("Updater handoff is incomplete.");
         UpdateHelperRequest result = JsonSerializer.Deserialize<UpdateHelperRequest>(clear) ?? throw new InvalidDataException("Updater handoff is invalid.");
         if (result.Schema != 1 || !UpdateVersion.IsValid(result.InstalledVersion)
-            || !System.Text.RegularExpressions.Regex.IsMatch(result.PackageFile, @"\ALauncherVI-[0-9]+(?:\.[0-9]+){3}\.zip\z")
+            // Previously signed feeds can use prerelease labels. The helper still
+            // checks the exact name against the signed manifest before installing.
+            || !System.Text.RegularExpressions.Regex.IsMatch(result.PackageFile,
+                @"\ALauncherVI-[0-9]+(?:\.[0-9]+){2}(?:\.[0-9]+|-(?:alpha|rc)(?:\.[0-9]{1,9})?)\.zip\z")
             || !int.TryParse(result.ParentPid, out int pid) || pid <= 0
             || !long.TryParse(result.ParentStartUtcTicks, out long ticks) || ticks <= 0)
             throw new InvalidDataException("Updater handoff values are invalid.");

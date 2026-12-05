@@ -392,8 +392,10 @@ public sealed partial class MainWindow
     private void InitializeThemeSounds()
     {
         PreferencesPane.BackNavigationRequested += (_, _) => PlayThemeSound("back");
-        PreferencesPane.KeyboardCategorySoundRequested += (_, _) => PlayThemeSound("select");
+        // 一级进二级是「按下」（selected）；select 只留给同层移动选中项。
+        PreferencesPane.EnterLevelSoundRequested += (_, _) => PlayThemeSound("selected");
         PreferencesPane.SliderProgressSoundRequested += (_, _) => PlayThemeSound("progress");
+        PreferencesPane.PluginsSoundRequested += (_, id) => PlayThemeSound(id);
         AttachThemeSoundKeyScope(Root);
         Root.Loaded += (_, _) => AttachThemeSoundHandlers();
     }
@@ -504,9 +506,13 @@ public sealed partial class MainWindow
 
         // Native drop-downs route keys through the popup tree, not always through Root.
         if (sender is ComboBox { XamlRoot: { } xamlRoot })
+        {
+            // 下拉候选是独立的可视树，主树遍历到不了；窗口风格是 Win10 档时这里补一次直角。
+            SyncCornerRadiiForDropDown();
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
                 if (popup.Child is { } child)
                     AttachThemeSoundKeyScope(child);
+        }
     }
 
     private void ThemeSound_Click(object sender, RoutedEventArgs args)
@@ -614,10 +620,15 @@ public sealed partial class MainWindow
     private void PlayThemeSound(string actionId)
     {
         _pendingThemeKeySound = null;
-        if (!_closed && _appearance.SelectedKeySoundProfileId is { } profileId)
-        {
-            _themeSoundPlayer.Play(FindThemeSoundPack(profileId), profileId, actionId);
-        }
+        if (_closed || _appearance.SelectedKeySoundProfileId is not { } profileId)
+            return;
+
+        bool played = _themeSoundPlayer.Play(FindThemeSoundPack(profileId), profileId, actionId);
+        // 「这个手势怎么没声音」先看这一行：请求到底发出来没有、包与音档找没找到。
+        // 音效档位为「无」时上面已经返回，所以这里没有档位特判。
+        // 进度音是滑块方向的 50ms 自动重复，打进来会把日志刷满，只跳过它自己。
+        if (actionId != "progress")
+            Engine.LauncherLog.Write("sound", $"音效请求 action={actionId} profile={profileId} played={played}");
     }
 
     private static T? FindVisualAncestor<T>(DependencyObject? start) where T : DependencyObject
@@ -626,6 +637,35 @@ public sealed partial class MainWindow
             if (current is T match)
                 return match;
         return null;
+    }
+
+    /// <summary>
+    /// 模态弹窗的 Esc / 关闭按钮也是「返回」手势，和面板用同一个声音。
+    /// <para>
+    /// Esc 由 ContentDialog 自己的 KeyDown 消化（结果 = None），所以必须
+    /// <c>handledEventsToo</c> 才收得到；播放仍然走 <see cref="PlayThemeSound"/>，
+    /// 不另开一条播放路径。
+    /// </para>
+    /// </summary>
+    private void AttachDialogBackSound(ContentDialog dialog)
+    {
+        bool sent = false;
+        void Play()
+        {
+            // 弹窗收起动画期间再来的第二个 Esc 不该再叠一声。
+            if (sent)
+                return;
+            sent = true;
+            PlayThemeSound("back");
+        }
+
+        dialog.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler((_, args) =>
+        {
+            // WasKeyDown 过滤按住不放的自动重复，一次按键只响一次。
+            if (args.Key == VirtualKey.Escape && !args.KeyStatus.WasKeyDown)
+                Play();
+        }), handledEventsToo: true);
+        dialog.CloseButtonClick += (_, _) => Play();
     }
 
     private async Task ReturnFromLaunchLoadingAsync()
@@ -759,10 +799,12 @@ public sealed partial class MainWindow
             return;
         }
 
-        Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，重建 launcher 渲染器（{reason}）");
-        // 复用启动那条渲染器路径（assets/themeplayer 的 mode=launcher），不再另写一套。
-        // 但不能 await：PlayStartupThemeIntroAsync 要等整段开场播完，等下去下一次切换会被堵在这里。
-        _ = PlayLauncherRendererAsync();
+        Engine.LauncherLog.Write("theme", $"主题包切换：{previous} → {next}，换掉 launcher 渲染器但不重播开场");
+        // 这里以前是复用启动那条路径（PlayStartupThemeIntroAsync）重建，结果每换一次主题包
+        // 就把整段开场动画又放一遍 —— 用户看到的就是「退出设置时突然开始播启动动画」。
+        // 换包只需要换背景：静态底（主题色/底图）由 ApplyAppearance 立刻换好，
+        // 动画那一层等下次启动自然播。所以这里只保留「收掉旧渲染器」这一步。
+        _launcherRendererDeferred = false;
     }
 
     private async Task PlayLauncherRendererAsync()

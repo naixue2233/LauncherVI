@@ -40,72 +40,84 @@
         <StackPanel x:Name="PaneBody" Spacing="10" Margin="2,2,2,8">
             <StackPanel.RenderTransform><TranslateTransform x:Name="PaneMotion" /></StackPanel.RenderTransform>
 
-            <!-- 一、版本信息：当前版本 / 构建渠道 / 更新源（跟随连接源，可能带镜像前缀）。 -->
-            <Border x:Name="VersionCard" Style="{StaticResource PaneCardStyle}">
-                <StackPanel Spacing="9">
-                    <TextBlock x:Name="VersionTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
-                    <Grid ColumnSpacing="12" RowSpacing="7">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" MinWidth="72" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <TextBlock x:Name="CurrentVersionLabel" Grid.Row="0" Style="{StaticResource PaneHintStyle}" VerticalAlignment="Center" />
-                        <TextBlock x:Name="CurrentVersionValue" Grid.Row="0" Grid.Column="1" FontSize="16" FontWeight="SemiBold"
-                                   TextWrapping="Wrap" Foreground="{StaticResource PaneTextBrush}"
-                                   AutomationProperties.AutomationId="UpdateCurrentVersionValue" />
-                        <TextBlock x:Name="ChannelLabel" Grid.Row="1" Style="{StaticResource PaneHintStyle}" VerticalAlignment="Center" />
-                        <TextBlock x:Name="ChannelValue" Grid.Row="1" Grid.Column="1" Style="{StaticResource PaneValueStyle}"
-                                   AutomationProperties.AutomationId="UpdateChannelValue" />
-                        <TextBlock x:Name="SourceLabel" Grid.Row="2" Style="{StaticResource PaneHintStyle}" VerticalAlignment="Top" />
-                        <TextBlock x:Name="SourceValue" Grid.Row="2" Grid.Column="1" Style="{StaticResource PaneValueStyle}"
-                                   IsTextSelectionEnabled="True" AutomationProperties.AutomationId="UpdateSourceValue" />
-                    </Grid>
-                </StackPanel>
-            </Border>
+            <!-- 一、二：版本信息与检查状态在横屏下并排显示，不再窄成一条竖栏。 -->
+            <Grid x:Name="TopRowLayout" ColumnSpacing="10" RowSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="TopCol0" Width="*" />
+                    <ColumnDefinition x:Name="TopCol1" Width="1.15*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
 
-            <!-- 二、检查状态：未配置 / 空闲 / 检查中 / 有新版本 / 已是最新 / 失败，全在这一处表达。 -->
-            <Border x:Name="StatusCard" Style="{StaticResource PaneCardStyle}">
-                <StackPanel Spacing="9">
-                    <Grid ColumnSpacing="12">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <TextBlock x:Name="StatusTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
-                        <ProgressRing x:Name="StatusRing" Grid.Column="1" Width="18" Height="18" IsActive="False" Visibility="Collapsed" />
-                    </Grid>
-                    <TextBlock x:Name="StatusValue" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
-                               Foreground="{StaticResource PaneTextBrush}" AutomationProperties.LiveSetting="Polite"
-                               AutomationProperties.AutomationId="UpdateStatusValue" />
-                    <TextBlock x:Name="StatusDetail" Style="{StaticResource PaneHintStyle}" Visibility="Collapsed"
-                               AutomationProperties.AutomationId="UpdateStatusDetail" />
-                    <ProgressBar x:Name="ProgressBar" Minimum="0" Maximum="100" Value="0" Height="4" Visibility="Collapsed" />
-                    <!-- 用户点过「该版本不再提醒」时的可见提示 + 仍然安装。 -->
-                    <Border x:Name="IgnoredNotice" Visibility="Collapsed" Background="{StaticResource PaneAccentSoftBrush}"
-                            Padding="10,8" CornerRadius="6">
-                        <Grid ColumnSpacing="10">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                            <StackPanel Spacing="3" VerticalAlignment="Center">
-                                <TextBlock x:Name="IgnoredTitle" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"
-                                           Foreground="{StaticResource PaneAccentBrush}"
-                                           AutomationProperties.AutomationId="UpdateIgnoredTitle" />
-                                <TextBlock x:Name="IgnoredHint" Style="{StaticResource PaneHintStyle}" />
-                            </StackPanel>
-                            <Button x:Name="InstallAnywayButton" Grid.Column="1" MinHeight="34" Padding="12,6"
-                                    VerticalAlignment="Center" Click="InstallAnyway_Click"
-                                    AutomationProperties.AutomationId="UpdateInstallAnywayButton" />
+                <!-- 一、版本信息：当前版本 / 构建渠道 / 更新源（跟随连接源，可能带镜像前缀）。 -->
+                <Border x:Name="VersionCard" Grid.Row="0" Grid.Column="0" Style="{StaticResource PaneCardStyle}" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="9">
+                        <TextBlock x:Name="VersionTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+                        <Grid ColumnSpacing="12" RowSpacing="7">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" MinWidth="72" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <TextBlock x:Name="CurrentVersionLabel" Grid.Row="0" Style="{StaticResource PaneHintStyle}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="CurrentVersionValue" Grid.Row="0" Grid.Column="1" FontSize="16" FontWeight="SemiBold"
+                                       TextWrapping="Wrap" Foreground="{StaticResource PaneTextBrush}"
+                                       AutomationProperties.AutomationId="UpdateCurrentVersionValue" />
+                            <TextBlock x:Name="ChannelLabel" Grid.Row="1" Style="{StaticResource PaneHintStyle}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ChannelValue" Grid.Row="1" Grid.Column="1" Style="{StaticResource PaneValueStyle}"
+                                       AutomationProperties.AutomationId="UpdateChannelValue" />
+                            <TextBlock x:Name="SourceLabel" Grid.Row="2" Style="{StaticResource PaneHintStyle}" VerticalAlignment="Top" />
+                            <TextBlock x:Name="SourceValue" Grid.Row="2" Grid.Column="1" Style="{StaticResource PaneValueStyle}"
+                                       IsTextSelectionEnabled="True" AutomationProperties.AutomationId="UpdateSourceValue" />
                         </Grid>
-                    </Border>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="CheckButton" MinHeight="34" Padding="12,6" Click="Check_Click"
-                                AutomationProperties.AutomationId="CheckUpdatesButton" />
-                        <Button x:Name="InstallButton" MinHeight="34" Padding="12,6" Visibility="Collapsed"
-                                Click="Install_Click" AutomationProperties.AutomationId="InstallUpdateButton" />
                     </StackPanel>
-                </StackPanel>
-            </Border>
+                </Border>
+
+                <!-- 二、检查状态：未配置 / 空闲 / 检查中 / 有新版本 / 已是最新 / 失败，全在这一处表达。 -->
+                <Border x:Name="StatusCard" Grid.Row="0" Grid.Column="1" Style="{StaticResource PaneCardStyle}" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="9">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBlock x:Name="StatusTitle" Style="{StaticResource PaneLabelStyle}" AutomationProperties.HeadingLevel="Level2" />
+                            <ProgressRing x:Name="StatusRing" Grid.Column="1" Width="18" Height="18" IsActive="False" Visibility="Collapsed" />
+                        </Grid>
+                        <TextBlock x:Name="StatusValue" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
+                                   Foreground="{StaticResource PaneTextBrush}" AutomationProperties.LiveSetting="Polite"
+                                   AutomationProperties.AutomationId="UpdateStatusValue" />
+                        <TextBlock x:Name="StatusDetail" Style="{StaticResource PaneHintStyle}" Visibility="Collapsed"
+                                   AutomationProperties.AutomationId="UpdateStatusDetail" />
+                        <ProgressBar x:Name="ProgressBar" Minimum="0" Maximum="100" Value="0" Height="4" Visibility="Collapsed" />
+                        <!-- 用户点过「该版本不再提醒」时的可见提示 + 仍然安装。 -->
+                        <Border x:Name="IgnoredNotice" Visibility="Collapsed" Background="{StaticResource PaneAccentSoftBrush}"
+                                Padding="10,8" CornerRadius="6">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock x:Name="IgnoredTitle" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"
+                                               Foreground="{StaticResource PaneAccentBrush}"
+                                               AutomationProperties.AutomationId="UpdateIgnoredTitle" />
+                                    <TextBlock x:Name="IgnoredHint" Style="{StaticResource PaneHintStyle}" />
+                                </StackPanel>
+                                <Button x:Name="InstallAnywayButton" Grid.Column="1" MinHeight="34" Padding="12,6"
+                                        VerticalAlignment="Center" Click="InstallAnyway_Click"
+                                        AutomationProperties.AutomationId="UpdateInstallAnywayButton" />
+                            </Grid>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="CheckButton" MinHeight="34" Padding="12,6" Click="Check_Click"
+                                    AutomationProperties.AutomationId="CheckUpdatesButton" />
+                            <Button x:Name="InstallButton" MinHeight="34" Padding="12,6" Visibility="Collapsed"
+                                    Click="Install_Click" AutomationProperties.AutomationId="InstallUpdateButton" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
 
             <!-- 三、更新日志：有新版本时直接把 release notes（去 markdown 标记）显示在这里。 -->
             <Border x:Name="NotesCard" Style="{StaticResource PaneCardStyle}" Visibility="Collapsed">

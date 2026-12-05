@@ -14,7 +14,32 @@ $('#saveRepos').onclick=async()=>{const rows=[...document.querySelectorAll('.rep
 async function loadUpdates(){const {data}=await call('/api/launcher/admin/vi/updates');$('#updateState').textContent=`更新通道：${data.channels.join(', ')} · 节点：${data.nodes.join(' / ')} · 在线激活：未开放`;}
 async function loadNotes(){const {data,etag}=await call('/api/launcher/admin/vi/notes');state.notes=data.notes;state.notesEtag=etag;const list=$('#noteList');list.replaceChildren();for(const note of data.notes){const row=document.createElement('div');row.className='note-row';const info=document.createElement('span');info.textContent=`${note.version} · ${note.text['zh-CN']}`;const small=document.createElement('small');small.textContent=`${note.id} · ${note.status==='draft'?'草稿':'已发布 '+note.publishedAt}`;info.append(small);row.append(info);if(note.status==='draft'){const button=document.createElement('button');button.textContent='确认发布';button.onclick=async()=>{if(!confirm(`将「${note.id}」公开发布？发布后不可更改；目前客户端尚未订阅。`))return;try{await call(`/api/launcher/admin/vi/notes/${encodeURIComponent(note.id)}/publish`,{method:'POST',headers:{'If-Match':state.notesEtag}});await loadNotes();status('日志已公开发布到只读 feed。');}catch(e){status(e.message);}};row.append(button);}list.append(row);}}
 $('#reloadNotes').onclick=()=>loadNotes().catch(e=>status(e.message));
-$('#noteForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,formData=new FormData(form),text={};for(const lang of ['zh-CN','zh-Hant','en','ja'])text[lang]=formData.get(lang);try{await call('/api/launcher/admin/vi/notes',{method:'PUT',headers:{'If-Match':state.notesEtag},body:JSON.stringify({id:formData.get('id'),version:formData.get('version'),text})});form.reset();await loadNotes();status('草稿已保存，未公开投送。');}catch(e){status(e.message);}};
+$('#noteForm').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const submit = form.querySelector('button');
+  if (submit.disabled) return;
+  const fields = new FormData(form);
+  const text = {};
+  for (const lang of ['zh-CN', 'zh-Hant', 'en', 'ja']) text[lang] = fields.get(lang);
+  submit.disabled = true;
+  try {
+    await call('/api/launcher/admin/vi/notes', {
+      method: 'PUT',
+      headers: { 'If-Match': state.notesEtag },
+      body: JSON.stringify({ id: fields.get('id'), version: fields.get('version'), text }),
+    });
+    const current = new FormData(form);
+    const edited = [...fields].some(([name, value]) => current.get(name) !== value);
+    if (!edited) form.reset();
+    await loadNotes();
+    status(edited ? '草稿已保存。提交后输入的内容仍在编辑框中，尚未保存。' : '草稿已保存，未公开投送。');
+  } catch (error) {
+    status(error.message);
+  } finally {
+    submit.disabled = false;
+  }
+};
 async function loadCredentials(){const {data}=await call('/api/launcher/admin/vi/credentials'),list=$('#tokenList');list.replaceChildren();for(const credential of data.credentials){const row=document.createElement('div');row.className='token-row';const description=document.createElement('span');description.textContent=`${credential.id} · ${credential.scopes.join(', ')} · ${credential.revokedAt?'已撤销':'到期 '+credential.expiresAt}`;row.append(description);if(!credential.revokedAt){const button=document.createElement('button');button.className='danger';button.textContent='撤销';button.onclick=async()=>{if(!confirm(`撤销 ${credential.id}？`))return;try{await call(`/api/launcher/admin/vi/credentials/${credential.id}`,{method:'DELETE'});await loadCredentials();status('令牌已撤销。');}catch(e){status(e.message);}};row.append(button);}list.append(row);}}
 $('#tokenForm').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,fields=new FormData(form);try{const {data}=await call('/api/launcher/admin/vi/credentials',{method:'POST',body:JSON.stringify({id:fields.get('id'),scopes:[...form.querySelectorAll('input[type=checkbox]:checked')].map(input=>input.value),expiresAt:new Date(fields.get('expiresAt')).toISOString()})});const box=$('#oneTimeToken');box.replaceChildren();const label=document.createElement('strong');label.textContent='仅此一次显示，请安全保存：';const code=document.createElement('code');code.textContent=data.token;box.append(label,document.createElement('br'),code);box.hidden=false;form.reset();await loadCredentials();status('令牌已签发。');}catch(e){status(e.message);}};
 $('#loginForm').onsubmit=async event=>{event.preventDefault();const key=$('#key').value;$('#key').value='';try{await call('/api/launcher/admin/session',{method:'POST',body:JSON.stringify({key})});await boot();}catch(e){status(e.message);}};

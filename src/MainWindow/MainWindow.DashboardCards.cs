@@ -136,7 +136,8 @@ public sealed partial class MainWindow
     private void UpdateDashboardCards(LauncherDashboardCardOptions options)
     {
         _dashboardCardOptions = options;
-        if (options.AnyEnabled)
+        // 有插件提供主页界面时固定卡片让位——两份渲染会叠在一起。
+        if (options.AnyEnabled && _pluginSurfaceElement is null)
         {
             DashboardCardsHost.Visibility = Visibility.Visible;
             DashboardCardsHost.IsHitTestVisible = true;

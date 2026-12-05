@@ -1,4 +1,5 @@
 using System.Linq;
+using LauncherVI.Engine;
 using LauncherVI.Updates;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -13,6 +14,23 @@ namespace LauncherVI;
 
 public sealed partial class SettingsPane : UserControl
 {
+    /// <summary>转交插件宿主给「插件」页。</summary>
+    internal void AttachPluginHost(LauncherPluginHost host) => PluginsControl.AttachHost(host);
+
+    /// <summary>把「插件」页的状态变化冒泡给主窗口。</summary>
+    internal event EventHandler? PluginsChanged
+    {
+        add => PluginsControl.PluginsChanged += value;
+        remove => PluginsControl.PluginsChanged -= value;
+    }
+
+    /// <summary>「插件」页的音效请求，由主窗口统一播。</summary>
+    internal event EventHandler<string>? PluginsSoundRequested
+    {
+        add => PluginsControl.SoundRequested += value;
+        remove => PluginsControl.SoundRequested -= value;
+    }
+
     private bool _highContrast;
     private bool _accountPreferencesReady;
     private bool _accountPreferenceBusy;
@@ -61,6 +79,8 @@ public sealed partial class SettingsPane : UserControl
     private string? _statusKey;
     private bool _pending;
     private bool _authorizationPageReady;
+    // 上一次落过的圆角档位：只在真的切换时记一行日志，换主题不该刷屏。
+    private bool? _roundedSettingsApplied;
     private LauncherAppearanceSettings _appearance = LauncherAppearanceSettings.Defaults;
     private LauncherAccountPreferencesResponse? _accountPreferences;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _sliderRepeatTimer;
@@ -79,6 +99,10 @@ public sealed partial class SettingsPane : UserControl
         // 首页按钮的状态由外壳按真实登记重算，设置页不自己去改按钮。
         RepositoryManageControl.RepositoryStateChanged += (_, _) => RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
         RepositoryManageControl.RepositoryPickerRequested += (_, _) => RepositoryPickerRequested?.Invoke(this, EventArgs.Empty);
+        // 「仓库」页自己那层两级列表（仓库 ⇄ 版本）也要出声：退回报表 = 返回（back），
+        // 进版本列表 = 按下（selected）。复用本页已有的两个事件，不另开一套播放路径。
+        RepositoryManageControl.BackRequested += (_, _) => BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+        RepositoryManageControl.ForwardRequested += (_, _) => EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
         // 「更新」面板只发出意图，真正的检查 / 安装仍由外壳执行；事件名与外壳订阅保持不变。
         UpdateControl.CheckRequested += (_, _) => UpdateCheckRequested?.Invoke(this, EventArgs.Empty);
         UpdateControl.InstallRequested += (_, _) => UpdateInstallRequested?.Invoke(this, EventArgs.Empty);
@@ -87,15 +111,20 @@ public sealed partial class SettingsPane : UserControl
         // so the Up/Down and Tab order never disagrees with what the user sees.
         // 「仓库」分类已移除（仓库选择由主页的仓库按钮负责）；「更新」保留，排在「关于」上方。
         _categories = [GeneralButton, AccountButton, PersonalizationButton, ConnectionButton,
-            GameDirectoryButton, LaunchParamsButton, SavesButton, RepositoryButton, PrecompileButton, UpdatesButton, AboutButton];
+            GameDirectoryButton, LaunchParamsButton, SavesButton, RepositoryButton, PrecompileButton, UpdatesButton,
+            PluginsButton, AboutButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, PersonalizationMarker, ConnectionMarker,
-            GameDirectoryMarker, LaunchParamsMarker, SavesMarker, RepositoryMarker, PrecompileMarker, UpdatesMarker, AboutMarker];
+            GameDirectoryMarker, LaunchParamsMarker, SavesMarker, RepositoryMarker, PrecompileMarker, UpdatesMarker,
+            PluginsMarker, AboutMarker];
         _categoryIcons = [GeneralIcon, AccountIcon, PersonalizationIcon, ConnectionIcon,
-            GameDirectoryIcon, LaunchParamsIcon, SavesIcon, RepositoryIcon, PrecompileIcon, UpdatesIcon, AboutIcon];
+            GameDirectoryIcon, LaunchParamsIcon, SavesIcon, RepositoryIcon, PrecompileIcon, UpdatesIcon,
+            PluginsIcon, AboutIcon];
         _categoryTexts = [GeneralText, AccountText, PersonalizationText, ConnectionText,
-            GameDirectoryText, LaunchParamsText, SavesText, RepositoryText, PrecompileText, UpdatesText, AboutText];
+            GameDirectoryText, LaunchParamsText, SavesText, RepositoryText, PrecompileText, UpdatesText,
+            PluginsText, AboutText];
         _categoryChevrons = [GeneralChevron, AccountChevron, PersonalizationChevron, ConnectionChevron,
-            GameDirectoryChevron, LaunchParamsChevron, SavesChevron, RepositoryChevron, PrecompileChevron, UpdatesChevron, AboutChevron];
+            GameDirectoryChevron, LaunchParamsChevron, SavesChevron, RepositoryChevron, PrecompileChevron, UpdatesChevron,
+            PluginsChevron, AboutChevron];
         foreach (var button in _categories)
             _focusFrost.Attach(button);
         _focusFrost.Attach(BackButton);
@@ -109,13 +138,13 @@ public sealed partial class SettingsPane : UserControl
         _focusFrost.Attach(ThemePackInstallButton);
         _focusFrost.Attach(ThemePackRemoveButton);
         // 个性化页的控件与卡片顺序必须和 SettingsPane.xaml 一致：
-        // 主题色 → 外观模式 → 窗口风格 → 材质 → UI 音效 → 主题包 → 界面缩放。
+        // 主题色 → 外观模式 → 窗口风格 → 动态效果 → 材质 → UI 音效 → 主题包 → 界面缩放。
         // Up/Down 与 Tab 都直接读这两个数组，任何一处顺序变化都要同步另一处。
-        _appearanceFields = [ThemeColorComboBox, ThemeComboBox, WindowStyleComboBox, MaterialComboBox, ThemeKeySoundComboBox,
+        _appearanceFields = [ThemeColorComboBox, ThemeComboBox, WindowStyleComboBox, MotionEffectsComboBox, MaterialComboBox, ThemeKeySoundComboBox,
             ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle,
             ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackInstallButton, ThemePackRemoveButton,
             ThemeStatusBarScaleSlider, UiScaleModeComboBox, UiScaleNumberBox];
-        _appearanceCards = [ThemeColorCard, ThemeCard, WindowStyleCard, MaterialCard, ThemeSoundCard, ThemePacksCard, ScaleCard];
+        _appearanceCards = [ThemeColorCard, ThemeCard, WindowStyleCard, MotionEffectsCard, MaterialCard, ThemeSoundCard, ThemePacksCard, ScaleCard];
         // 左侧快捷栏与窗口比例已移到通用页，这里只保留圆角与弹出层检测需要的引用。
         // 端口更新的控件也在通用页，一并纳入 Tab 顺序与圆角处理。
         // 顺序与 GeneralSettingsContent 的视觉顺序一致：语言 → 快捷栏 → 窗口比例 → 端口更新。
@@ -139,13 +168,16 @@ public sealed partial class SettingsPane : UserControl
         UiScaleNumberBox.Minimum = LauncherAppearanceSettings.MinimumUiScale;
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
         AboutVersionValue.Text = LauncherBuildInfo.DisplayVersion;
-        SidebarVersionValue.Text = "v" + LauncherBuildInfo.DisplayVersion;
     }
 
     public event EventHandler? Dismissed;
     internal event EventHandler? Opened;
     internal event EventHandler? BackNavigationRequested;
-    internal event EventHandler? KeyboardCategorySoundRequested;
+    /// <summary>
+    /// 进入二级页（一级分类列表 → 某一页、仓库列表 → 版本列表）。它对应音效里的
+    /// 「按下」（selected），不是同层移动选中项用的 select —— 换层和换选中项是两种手势。
+    /// </summary>
+    internal event EventHandler? EnterLevelSoundRequested;
     internal event EventHandler? SliderProgressSoundRequested;
     public event EventHandler? AccountActionRequested;
     public event EventHandler? AccountPreferencesLoadRequested;
@@ -174,10 +206,56 @@ public sealed partial class SettingsPane : UserControl
         UpdateAccountDanmakuStyle();
     }
 
+    private readonly SolidColorBrush _backdropSpeedTint = new();
+    private readonly SolidColorBrush _detailSpeedTint = new();
+    private readonly SolidColorBrush _navigationSpeedTint = new();
+
+    /// <summary>
+    /// 「完整」把设置面板三层面板还原成毛玻璃；「极速」换成等效的半透明实色压暗。
+    /// 高对比度下毛玻璃本来就该退化成纯色，按完整档处理即可。
+    /// </summary>
+    private void ApplyMotionEffects(AppearanceMotionEffects effects, bool highContrast)
+    {
+        bool full = effects == AppearanceMotionEffects.Full || highContrast;
+        // 遮罩层保持半透明压暗（``背景继续保持半透明压暗``），只有抽屉本身要不透明。
+        ApplyPaneTint(Backdrop, BackdropAcrylic, _backdropSpeedTint, full, opaque: false);
+        ApplyPaneTint(DetailPane, DetailPaneAcrylic, _detailSpeedTint, full, opaque: true);
+        ApplyPaneTint(NavigationSurface, PaneAcrylic, _navigationSpeedTint, full, opaque: true);
+    }
+
+    private static void ApplyPaneTint(Grid surface, AcrylicBrush acrylic, SolidColorBrush tint, bool full, bool opaque)
+    {
+        if (full)
+        {
+            if (!ReferenceEquals(surface.Background, acrylic))
+                surface.Background = acrylic;
+            return;
+        }
+
+        tint.Color = opaque ? LauncherPalette.OpaqueSpeedTint(acrylic) : LauncherPalette.SpeedTint(acrylic);
+        if (!ReferenceEquals(surface.Background, tint))
+            surface.Background = tint;
+    }
+
+    private static void ApplyPaneTint(Border surface, AcrylicBrush acrylic, SolidColorBrush tint, bool full, bool opaque)
+    {
+        if (full)
+        {
+            if (!ReferenceEquals(surface.Background, acrylic))
+                surface.Background = acrylic;
+            return;
+        }
+
+        tint.Color = opaque ? LauncherPalette.OpaqueSpeedTint(acrylic) : LauncherPalette.SpeedTint(acrylic);
+        if (!ReferenceEquals(surface.Background, tint))
+            surface.Background = tint;
+    }
+
     internal void ApplyAppearance(LauncherAppearanceSettings settings, LauncherPalette palette, LauncherText text,
         bool highContrast, bool signedIn, LauncherDanmakuStyle? style)
     {
         _appearance = settings;
+        ApplyMotionEffects(settings.MotionEffects, highContrast);
         _highContrast = highContrast;
         _text = text.Get;
         _launcherText = text;
@@ -222,6 +300,7 @@ public sealed partial class SettingsPane : UserControl
         PrecompileControl.ApplyLocalization(text);
         ThemeStoreControl.ApplyLocalization(text);
         UpdateControl.ApplyLocalization(text);
+        PluginsControl.ApplyLocalization(text);
         // 主题包状态栏的占位文案可能在本地化之前就写进 UI，这里补翻一次（否则会露出 key）。
         if (ThemePackStatus.Tag is string themeStatusKey && themeStatusKey.Length > 0)
             ThemePackStatus.Text = text.Get(themeStatusKey);
@@ -243,6 +322,9 @@ public sealed partial class SettingsPane : UserControl
         UpdateControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
+        PluginsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
+            (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
+            (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         RepositorySettingsControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TitleBrush"], (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"], (Brush)Resources["OnAccentSoftBrush"]);
@@ -256,30 +338,27 @@ public sealed partial class SettingsPane : UserControl
         ThemeStoreControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
-        SetCornerRadius(settings.WindowStyle == AppearanceWindowStyle.Windows11 ? 8 : 0);
-        // 资源里的 ControlCornerRadius 刚写完，行 / 状态标签的圆角要按新值再刷一次。
-        RepositoryManageControl.ApplyCornerStyle(settings.WindowStyle == AppearanceWindowStyle.Windows11);
-        Color backdropTint = palette.Background;
-        Color paneTint = palette.Surface;
-        Color detailTint = LauncherPalette.Mix(palette.Background, palette.Surface, palette.IsDark ? 0.25 : 0.65);
+        ApplyRoundedSettings();
+        RepositoryManageControl.ApplyCornerStyle(LauncherDialogTheme.RoundedFromResources());
+        // 设置面板三层：完整档保留毛玻璃（TintColor 跟随调色板），极速档换成等效半透明实色。
+        // 两种档位的着色值都从调色板算，切换档位只需要换画笔，不必重算颜色。
+        Color backdropTint = highContrast
+            ? palette.Background
+            : WithAlpha(LauncherPalette.Mix(palette.Background, palette.Surface, 0.34), 210);
+        Color paneTint = highContrast
+            ? palette.Surface
+            : WithAlpha(LauncherPalette.Mix(palette.Surface, palette.Background, 0.08), 247);
+        Color detailTint = highContrast
+            ? palette.Background
+            : WithAlpha(LauncherPalette.Mix(palette.Background, palette.Surface, palette.IsDark ? 0.25 : 0.65), 247);
         BackdropAcrylic.TintColor = backdropTint;
-        BackdropAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.56 : 0.44;
-        BackdropAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.60 : 0.74;
-        BackdropAcrylic.FallbackColor = highContrast ? palette.Background : LauncherPalette.Mix(palette.Background, palette.Surface, 0.34);
         PaneAcrylic.TintColor = paneTint;
-        PaneAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.80 : 0.76;
-        PaneAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.80 : 0.92;
-        PaneAcrylic.FallbackColor = highContrast ? palette.Surface : LauncherPalette.Mix(palette.Surface, palette.Background, 0.08);
         DetailPaneAcrylic.TintColor = detailTint;
-        DetailPaneAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.88 : 0.86;
-        DetailPaneAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.92 : 0.95;
-        DetailPaneAcrylic.FallbackColor = highContrast ? palette.Background : detailTint;
-        Backdrop.Background = highContrast ? Brush(palette.Background) : BackdropAcrylic;
-        NavigationSurface.Background = highContrast ? Brush(palette.Surface) : PaneAcrylic;
-        DetailPane.Background = highContrast ? Brush(palette.Background) : DetailPaneAcrylic;
+        ApplyMotionEffects(settings.MotionEffects, highContrast);
         PaneSurface.BorderBrush = (Brush)Resources["LineBrush"];
         DetailPane.BorderBrush = (Brush)Resources["LineBrush"];
         _focusFrost.UpdateTheme(palette, highContrast, _reduceMotion);
+        _focusFrost.SetMotionEffects(settings.MotionEffects);
         // 语言 / 调色板变化时文案必须重设，这里显式标记为已应用。
         SetCategoryText();
         UpdateAppearanceLabels();
@@ -292,6 +371,8 @@ public sealed partial class SettingsPane : UserControl
     internal void SetAppearanceSaveFailed(bool failed)
     {
         AppearanceSaveStatus.Text = _text("appearanceSaveUnavailable");
+        AccountLauncherAccentSaveStatus.Text = AppearanceSaveStatus.Text;
+        AccountLauncherAccentSaveStatus.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
         _saveStatusStoryboard?.Stop();
         _saveStatusStoryboard = null;
         if (_reduceMotion)
@@ -302,7 +383,7 @@ public sealed partial class SettingsPane : UserControl
         }
         if (failed)
             AppearanceSaveStatus.Visibility = Visibility.Visible;
-        var animation = new DoubleAnimation { To = failed ? 1 : 0, Duration = TimeSpan.FromMilliseconds(failed ? 220 : 140), EasingFunction = new CubicEase { EasingMode = failed ? EasingMode.EaseOut : EasingMode.EaseIn }, EnableDependentAnimation = true };
+        var animation = new DoubleAnimation { To = failed ? 1 : 0, Duration = TimeSpan.FromMilliseconds(failed ? 220 : 140), EasingFunction = new CubicEase { EasingMode = failed ? EasingMode.EaseOut : EasingMode.EaseIn } };
         Storyboard.SetTarget(animation, AppearanceSaveStatus);
         Storyboard.SetTargetProperty(animation, "Opacity");
         var storyboard = new Storyboard();
@@ -465,11 +546,22 @@ public sealed partial class SettingsPane : UserControl
         _isClosing = false;
         _isOpen = true;
         _pageTransitioning = false;
-        _selectedIndex = initialCategory is null ? -1 : Array.FindIndex(_categories, button => string.Equals(button.Tag as string, initialCategory, StringComparison.Ordinal));
-        if (_selectedIndex < 0)
+// 不指定分类时停在二级列表，不要直接钻进某一页：点「设置」应该先看到分类，
+        // 而不是一开门就站在「通用」的详情里。只有从具体入口（主题包、游戏目录等）
+        // 调进来时才带 initialCategory 直接跳页。
+        if (string.IsNullOrWhiteSpace(initialCategory))
+        {
             _selectedIndex = -1;
+        }
         else
-            _lastCategoryIndex = _selectedIndex;
+        {
+            _selectedIndex = Array.FindIndex(_categories,
+                button => string.Equals(button.Tag as string, initialCategory, StringComparison.Ordinal));
+            if (_selectedIndex < 0)
+                _selectedIndex = -1;
+            else
+                _lastCategoryIndex = _selectedIndex;
+        }
         // ── 第一段：只做零 IO、零重建的轻量赋值，让面板立刻可见并开始滑入。
         // 内容填充（分类页 Refresh、列表重建、响应式布局）放到第二段，否则用户
         // 点开设置后要等整棵内容填完才看到面板，表现为「点了没反应，1~2 秒后突然出现」。
@@ -487,12 +579,18 @@ public sealed partial class SettingsPane : UserControl
         UpdateResponsiveLayout();
         if (!wasVisible) { Visibility = Visibility.Visible; OverlayRoot.Opacity = 0; PaneTranslation.X = -PaneWidth; }
         int generation = _animationGeneration;
+        // 直达某个分类时先把内容建好再滑入：否则面板滑到一半还是空白，
+        // 等动画结束才填内容，看起来就像掉帧。无分类的导航页内容很轻，仍走延后填充。
+        if (_selectedIndex >= 0)
+            ApplyOpenContent(generation);
         Animate(true, generation);
         Opened?.Invoke(this, EventArgs.Empty);
-        // ── 第二段：滑入动画已经开始，再把内容填进队列末尾。
         // 用 _animationGeneration 做代次校验，快速开关时旧回调不会写坏新状态。
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
-            () => ApplyOpenContent(generation));
+        if (_selectedIndex < 0)
+        {
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal,
+                () => ApplyOpenContent(generation));
+        }
     }
 
     /// <summary>
@@ -559,6 +657,9 @@ public sealed partial class SettingsPane : UserControl
             CategoryHeading.Text = _text((string)_categories[_selectedIndex].Tag);
         UsernameLabel.Text = _text("accountUsername"); UidLabel.Text = _text("accountUid"); RankLabel.Text = _text("accountRank");
         AccountDanmakuStyleLabel.Text = _text("accountDanmakuStyle");
+        AccountLauncherAccentLabel.Text = _text("accountLauncherAccent");
+        AccountLauncherAccentSaveStatus.Text = _text("appearanceSaveUnavailable");
+        AutomationProperties.SetLabeledBy(AccountLauncherAccentComboBox, AccountLauncherAccentLabel);
         OpenAuthorizationText.Text = _text("accountOpenPage");
         AuthorizationPageHint.Text = _text("accountOpenHint");
         AutomationProperties.SetName(OpenAuthorizationButton, OpenAuthorizationText.Text);
@@ -612,12 +713,15 @@ public sealed partial class SettingsPane : UserControl
         ThemeColorLabel.Text = _text("appearanceAccountThemeColor");
         ThemeLabel.Text = _text("appearanceTheme");
         WindowStyleLabel.Text = _text("appearanceWindowStyle");
+        MotionEffectsLabel.Text = _text("appearanceMotionEffects");
+        MotionEffectsDescription.Text = _text("appearanceMotionEffectsDescription");
         MaterialLabel.Text = _text("appearanceMaterial");
         ScaleLabel.Text = _text("appearanceScale");
         WindowRatioLabel.Text = _text("appearanceWindowRatio");
         AutomationProperties.SetLabeledBy(ThemeColorComboBox, ThemeColorLabel);
         AutomationProperties.SetLabeledBy(ThemeComboBox, ThemeLabel);
         AutomationProperties.SetLabeledBy(WindowStyleComboBox, WindowStyleLabel);
+        AutomationProperties.SetLabeledBy(MotionEffectsComboBox, MotionEffectsLabel);
         AutomationProperties.SetLabeledBy(MaterialComboBox, MaterialLabel);
         AutomationProperties.SetLabeledBy(UiScaleModeComboBox, ScaleLabel);
         AutomationProperties.SetName(UiScaleNumberBox, _text("appearanceScalePercent"));
@@ -627,6 +731,7 @@ public sealed partial class SettingsPane : UserControl
         ApplyPersonalizationDescription();
         SetItemText(WindowStyleComboBox, ["appearanceWindowStyle", "appearanceWindowStyle"], ["Windows 10", "Windows 11"]);
         SetItemText(MaterialComboBox, ["appearanceMica", "appearanceMicaAlt", "appearanceAcrylicThin", "appearanceAcrylicBase", "appearanceSolid"]);
+        SetItemText(MotionEffectsComboBox, ["appearanceMotionFull", "appearanceMotionSpeed"]);
         SetItemText(UiScaleModeComboBox, ["appearanceSystem", "appearanceAdaptive", "appearanceCustom"]);
         ApplyThemePackLabels();
     }
@@ -657,15 +762,14 @@ public sealed partial class SettingsPane : UserControl
     /// <summary>重建主题色列表并回显当前选择；重建期间屏蔽 SelectionChanged，避免把回显当成用户改动。</summary>
     private void ApplyThemeColorOptions()
     {
-        if (ThemeColorComboBox is null)
-            return;
-
         bool ready = _appearanceReady;
         _appearanceReady = false;
         try
         {
-            ThemeColorComboBox.ItemsSource = ThemeColorOptions();
-            ThemeColorComboBox.SelectedValue = _appearance.LauncherAccentId ?? string.Empty;
+            var options = ThemeColorOptions();
+            string selected = _appearance.LauncherAccentId ?? string.Empty;
+            ThemeColorComboBox.ItemsSource = AccountLauncherAccentComboBox.ItemsSource = options;
+            ThemeColorComboBox.SelectedValue = AccountLauncherAccentComboBox.SelectedValue = selected;
         }
         finally
         {
@@ -719,6 +823,9 @@ public sealed partial class SettingsPane : UserControl
         WindowStyleComboBox.SelectedIndex = _appearance.WindowStyle == AppearanceWindowStyle.Windows10 ? 0 : 1;
         ApplyThemeColorOptions();
         MaterialComboBox.SelectedIndex = _appearance.Material switch { AppearanceMaterial.Mica => 0, AppearanceMaterial.MicaAlt => 1, AppearanceMaterial.AcrylicThin => 2, AppearanceMaterial.AcrylicBase => 3, _ => 4 };
+        MotionEffectsComboBox.SelectedIndex = _appearance.MotionEffects == AppearanceMotionEffects.Speed ? 1 : 0;
+        // 极速档只是临时把「生效材质」压成纯色，用户选的那一项仍然记着；下拉因此只置灰、不改选值。
+        MaterialComboBox.IsEnabled = _appearance.MotionEffects == AppearanceMotionEffects.Full;
         WindowRatioComboBox.SelectedIndex = _appearance.WindowRatio == AppearanceAspectRatio.Ratio16x10 ? 1 : 0;
         SettingsRailToggle.IsOn = _appearance.EnableSettingsRail;
         var pinned = _appearance.PinnedSettingsPages.ToHashSet(StringComparer.Ordinal);
@@ -777,14 +884,14 @@ public sealed partial class SettingsPane : UserControl
     }
     private void SetBrush(string key, Color color) { if (Resources[key] is SolidColorBrush brush) brush.Color = color; }
     private static SolidColorBrush Brush(Color color) => new(color);
-    private void SetCornerRadius(double radius)
+    private static Color WithAlpha(Color color, byte alpha) => Color.FromArgb(alpha, color.R, color.G, color.B);
+    private void ApplyRoundedSettings()
     {
-        if (ThemeCard.CornerRadius.TopLeft == radius && SettingsRailCard.CornerRadius.TopLeft == radius && AccountDetails.CornerRadius.TopLeft == radius && AccountPreferencesCard.CornerRadius.TopLeft == radius &&
-            BackButton.CornerRadius.TopLeft == radius / 2)
-            return;
-
-        var surface = new CornerRadius(radius);
-        var control = new CornerRadius(radius / 2);
+        // 窗口风格选 Win10 时整窗直角：外壳已经把 ControlCornerRadius 写成 0，
+        // 这里沿用同一个判据，设置页的卡片 / 字段才不会和主界面两套观感。
+        bool rounded = LauncherDialogTheme.RoundedFromResources();
+        var surface = new CornerRadius(rounded ? 10 : 0);
+        var control = new CornerRadius(rounded ? 6 : 0);
         foreach (var button in _categories)
             button.CornerRadius = control;
         foreach (var field in _appearanceFields)
@@ -796,12 +903,21 @@ public sealed partial class SettingsPane : UserControl
             card.CornerRadius = surface;
         foreach (var card in _generalAppearanceCards)
             card.CornerRadius = surface;
-        AccountDetails.CornerRadius = AccountPreferencesCard.CornerRadius = surface;
+        AccountDetails.CornerRadius = AccountPreferencesCard.CornerRadius = AboutVersionCard.CornerRadius = surface;
+        AboutVersionBadge.CornerRadius = new CornerRadius(rounded ? 4 : 0);
         BackButton.CornerRadius = AccountActionButton.CornerRadius = OpenAuthorizationButton.CornerRadius =
             AccountPreferencesSaveButton.CornerRadius = PortCheckNowButton.CornerRadius = PortUpdateAllButton.CornerRadius = control;
         UpdateControl.ApplyCornerRadius(control);
-        HeadingAccent.CornerRadius = new CornerRadius(radius == 0 ? 0 : 2);
+        LauncherCornerStyle.Sweep(AboutPeopleHost, rounded);
         _focusFrost.SyncAllCornerRadii();
+
+        // 只在档位真的变了时记一行：没有截图能力时，这是设置页也跟着变直角的唯一凭据。
+        if (_roundedSettingsApplied != rounded)
+        {
+            _roundedSettingsApplied = rounded;
+            LauncherLog.Write("appearance", $"设置页{(rounded ? "圆角" : "直角")}：卡片 " +
+                $"{ThemePacksCard.CornerRadius.TopLeft:0} · 返回按钮 {BackButton.CornerRadius.TopLeft:0}");
+        }
     }
 
     private void SetScaleFieldVisibility(bool show)
@@ -860,11 +976,24 @@ public sealed partial class SettingsPane : UserControl
         PaneSurface.Width = navigationWidth;
         PaneTranslation.X = Math.Clamp(PaneTranslation.X, -navigationWidth, 0);
         DetailHost.Margin = new Thickness(navigationWidth, 0, 0, 0);
-        DetailHost.Width = remaining;
-        DetailPane.Width = remaining;
-        DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, remaining, Math.Max(0, ActualHeight));
+        // 宽屏时详情页不再一路铺到窗口右缘：给它一个上限，紧挨一级栏右侧显示，
+        // 右边留出窗口底色。窄窗口仍然铺满，否则卡片会被挤成一列。
+        double detailHostWidth = Math.Min(remaining, MaxDetailPaneWidth);
+        // 注意：XAML 里 DetailHost/DetailPane 是 Stretch，一旦给了 Width，
+        // Stretch + 固定宽度在 WinUI 里是按"居中"处理的 —— 看起来就是
+        // "在一级菜单剩下的空间里居中"，而不是贴着它。所以这里显式改成靠左。
+        DetailHost.HorizontalAlignment = HorizontalAlignment.Left;
+        DetailPane.HorizontalAlignment = HorizontalAlignment.Left;
+        DetailHost.Width = detailHostWidth;
+        DetailPane.Width = detailHostWidth;
+        DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, detailHostWidth, Math.Max(0, ActualHeight));
         bool shortPane = ActualHeight is > 0 and < 445;
-        double detailWidth = Math.Max(0, remaining - ContentArea.Margin.Left - ContentArea.Margin.Right);
+        // 左边小、右边大：详情页要贴着一级栏的右缘开始，而不是整体居中 ——
+        // 居中会让宽屏下左边凭空多出一块空白，看着像「页面还是窄」。
+        double leftMargin = detailHostWidth < 900 ? 24 : 32;
+        double rightMargin = detailHostWidth < 900 ? 32 : detailHostWidth < 1300 ? 56 : 72;
+        ContentArea.Margin = new Thickness(leftMargin, 30, rightMargin, 30);
+        double detailWidth = Math.Max(0, detailHostWidth - leftMargin - rightMargin);
         bool stackCards = !navigationOnly && detailWidth < 450;
         PaneHeader.Margin = new Thickness(16, shortPane ? 8 : 11, 14, shortPane ? 4 : 6);
         PersonalizationContent.Spacing = shortPane ? 10 : 14;
@@ -925,7 +1054,7 @@ public sealed partial class SettingsPane : UserControl
 
         _selectedIndex = _lastCategoryIndex = index;
         if (focusDetail)
-            KeyboardCategorySoundRequested?.Invoke(this, EventArgs.Empty);
+            EnterLevelSoundRequested?.Invoke(this, EventArgs.Empty);
         _focusDetailAfterTransition = focusDetail;
         CategoryHeading.Text = _text((string)_categories[index].Tag);
         UpdateCategoryContent();
@@ -946,6 +1075,8 @@ public sealed partial class SettingsPane : UserControl
                 ? RepositorySettingsControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, RepositoryButton)
                     ? RepositoryManageControl.FocusStops().FirstOrDefault() ?? BackButton
+                : index == Array.IndexOf(_categories, PrecompileButton)
+                    ? PrecompileControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, UpdatesButton) ? UpdateControl.FocusStops().FirstOrDefault() ?? BackButton
                 : index == Array.IndexOf(_categories, GeneralButton) ? GeneralSettingsFocusStops().FirstOrDefault() ?? BackButton
                 : BackButton;
@@ -981,7 +1112,7 @@ public sealed partial class SettingsPane : UserControl
     }
 
     internal bool HasOpenTransientPopup => _appearanceFields.Concat(_generalAppearanceFields).OfType<ComboBox>()
-        .Append(AccountColorComboBox).Append(AccountTitleModeComboBox).Append(ConnectionSettingsControl.OpenComboBox)
+        .Append(AccountLauncherAccentComboBox).Append(AccountColorComboBox).Append(AccountTitleModeComboBox).Append(ConnectionSettingsControl.OpenComboBox)
         .Any(combo => combo?.IsDropDownOpen == true) || RepositorySettingsControl.IsMenuOpen;
 
     internal bool IsFocusWithinPane(object? focused)
@@ -1004,11 +1135,17 @@ public sealed partial class SettingsPane : UserControl
     {
         if (!_isOpen || _isClosing || _pageTransitioning)
             return;
-        BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+        // 二级页按返回先回一级分类列表，再按一次才退出设置；
+        // 以前是一步退到底，在二级页里想换分类必须整块重开。
         if (_selectedIndex >= 0)
-            ReturnToNavigationWithoutSound();
-        else
-            RequestDismiss();
+        {
+            BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+            ShowCategoryList();
+            return;
+        }
+
+        BackNavigationRequested?.Invoke(this, EventArgs.Empty);
+        RequestDismiss();
     }
 
     private void StartSliderRepeatSound(VirtualKey key)
@@ -1062,13 +1199,13 @@ public sealed partial class SettingsPane : UserControl
     {
         var storyboard = new Storyboard();
         double offset = DetailWidth;
-        AddAnimation(PageTranslation, nameof(TranslateTransform.X), show ? -offset : 0, show ? 0 : -offset, show ? 360 : 260);
-        AddAnimation(DetailPane, nameof(UIElement.Opacity), show ? 0 : 1, show ? 1 : 0, show ? 260 : 200);
+        AddAnimation(PageTranslation, nameof(TranslateTransform.X), show ? -offset : 0, show ? 0 : -offset, show ? 250 : 240);
+        AddAnimation(DetailPane, nameof(UIElement.Opacity), show ? 0 : 1, show ? 1 : 0, show ? 180 : 150);
         return storyboard;
 
         void AddAnimation(DependencyObject target, string property, double from, double to, int durationMs)
         {
-            var animation = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+            var animation = new DoubleAnimationUsingKeyFrames { };
             animation.KeyFrames.Add(new DiscreteDoubleKeyFrame
             {
                 KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero),
@@ -1090,6 +1227,24 @@ public sealed partial class SettingsPane : UserControl
             Storyboard.SetTargetProperty(animation, property);
             storyboard.Children.Add(animation);
         }
+    }
+
+    /// <summary>
+    /// 从二级页退回一级分类列表（不带动画，用于返回键的第一段）。
+    /// 与 <see cref="CompletePageTransition"/> 的收起分支保持同样的收尾动作，
+    /// 免得两条路径的焦点与选中态不一致。
+    /// </summary>
+    private void ShowCategoryList()
+    {
+        StopSliderRepeatSound();
+        _selectedIndex = -1;
+        CategoryHeading.Text = string.Empty;
+        AutomationProperties.SetName(BackButton, _text("close"));
+        UpdateCategoryContent();
+        UpdateSelectionVisuals();
+        UpdateResponsiveLayout();
+        if (_lastCategoryIndex >= 0 && _lastCategoryIndex < _categories.Length)
+            FocusControl(_categories[_lastCategoryIndex]);
     }
 
     private void CompletePageTransition(bool show)
@@ -1143,6 +1298,7 @@ public sealed partial class SettingsPane : UserControl
         bool launchParams = Is(LaunchParamsButton);
         bool precompile = Is(PrecompileButton);
         bool updates = Is(UpdatesButton);
+        bool plugins = Is(PluginsButton);
 
         AccountScrollViewer.Visibility = account ? Visibility.Visible : Visibility.Collapsed;
         GeneralSettingsScrollViewer.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
@@ -1159,6 +1315,7 @@ public sealed partial class SettingsPane : UserControl
         LaunchParamsControl.Visibility = launchParams ? Visibility.Visible : Visibility.Collapsed;
         PrecompileControl.Visibility = precompile ? Visibility.Visible : Visibility.Collapsed;
         UpdateControl.Visibility = updates ? Visibility.Visible : Visibility.Collapsed;
+        PluginsControl.Visibility = plugins ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateCategoryContent()
@@ -1285,7 +1442,6 @@ public sealed partial class SettingsPane : UserControl
             To = 1,
             Duration = TimeSpan.FromMilliseconds(fadeMilliseconds),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(fade, content);
         Storyboard.SetTargetProperty(fade, "Opacity");
@@ -1296,7 +1452,6 @@ public sealed partial class SettingsPane : UserControl
             To = 0,
             Duration = TimeSpan.FromMilliseconds(moveMilliseconds),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(move, translation);
         Storyboard.SetTargetProperty(move, "Y");
@@ -1309,9 +1464,9 @@ public sealed partial class SettingsPane : UserControl
         if (_reduceMotion) { AboutContent.Opacity = 1; AboutTranslation.Y = 0; return; }
         AboutContent.Opacity = 0; AboutTranslation.Y = 12;
         var storyboard = new Storyboard();
-        var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(240), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true };
+        var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(240), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
         Storyboard.SetTarget(fade, AboutContent); Storyboard.SetTargetProperty(fade, "Opacity"); storyboard.Children.Add(fade);
-        var move = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(300), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true };
+        var move = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(300), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
         Storyboard.SetTarget(move, AboutTranslation); Storyboard.SetTargetProperty(move, "Y"); storyboard.Children.Add(move);
         _aboutStoryboard = storyboard; storyboard.Begin();
     }
@@ -1320,10 +1475,24 @@ public sealed partial class SettingsPane : UserControl
         _appearanceStoryboard?.Stop();
         _appearanceStoryboard = null;
         if (_reduceMotion) { PersonalizationContent.Opacity = 1; PersonalizationTranslation.Y = 0; foreach (var card in _appearanceCards) card.Opacity = 1; return; }
-        PersonalizationContent.Opacity = 0; PersonalizationTranslation.Y = 12; var storyboard = new Storyboard();
-        var fade = new DoubleAnimation { To = 1, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(fade, PersonalizationContent); Storyboard.SetTargetProperty(fade, "Opacity"); storyboard.Children.Add(fade);
-        var move = new DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(320), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(move, PersonalizationTranslation); Storyboard.SetTargetProperty(move, "Y"); storyboard.Children.Add(move);
-        for (var i = 0; i < _appearanceCards.Length; i++) { var card = _appearanceCards[i]; card.Opacity = 0; var cardFade = new DoubleAnimation { To = 1, BeginTime = TimeSpan.FromMilliseconds(55 + i * 42), Duration = TimeSpan.FromMilliseconds(230), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, EnableDependentAnimation = true }; Storyboard.SetTarget(cardFade, card); Storyboard.SetTargetProperty(cardFade, "Opacity"); storyboard.Children.Add(cardFade); }
+        PersonalizationContent.Opacity = 0;
+        PersonalizationTranslation.Y = 6;
+        var storyboard = CreateContentEntrance(PersonalizationContent, PersonalizationTranslation, 180, 240);
+        for (var i = 0; i < _appearanceCards.Length; i++)
+        {
+            var card = _appearanceCards[i];
+            card.Opacity = 0;
+            var cardFade = new DoubleAnimation
+            {
+                To = 1,
+                BeginTime = TimeSpan.FromMilliseconds(Math.Min(i * 18, 90)),
+                Duration = TimeSpan.FromMilliseconds(150),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            };
+            Storyboard.SetTarget(cardFade, card);
+            Storyboard.SetTargetProperty(cardFade, "Opacity");
+            storyboard.Children.Add(cardFade);
+        }
         storyboard.Completed += (_, _) =>
         {
             if (!ReferenceEquals(_appearanceStoryboard, storyboard))
@@ -1349,7 +1518,7 @@ public sealed partial class SettingsPane : UserControl
         AccountStatusText.Text = _statusKey is null ? string.Empty : _text(_statusKey);
         AccountStatusText.Visibility = _statusKey is null ? Visibility.Collapsed : Visibility.Visible;
         AuthorizationPageHint.Visibility = _pending && _authorizationPageReady ? Visibility.Visible : Visibility.Collapsed;
-        AccountDetails.Visibility = _nickname is null ? Visibility.Collapsed : Visibility.Visible;
+        AccountDetails.Visibility = AccountLauncherAccentCard.Visibility = _nickname is null ? Visibility.Collapsed : Visibility.Visible;
         AccountPreferencesCard.Visibility = _nickname is null || !_accountPreferencesReady ? Visibility.Collapsed : Visibility.Visible;
         UsernameValue.Text = _username ?? string.Empty;
         UidValue.Text = _uid ?? string.Empty;
@@ -1407,7 +1576,6 @@ public sealed partial class SettingsPane : UserControl
                 To = selected ? 1 : 0,
                 Duration = TimeSpan.FromMilliseconds(170),
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                EnableDependentAnimation = true
             };
             Storyboard.SetTarget(animation, marker);
             Storyboard.SetTargetProperty(animation, "Opacity");
@@ -1447,7 +1615,7 @@ public sealed partial class SettingsPane : UserControl
             RepositoryManageControl.WantsKey(key))
             return;
         var openCombo = _appearanceFields.Concat(_generalAppearanceFields).OfType<ComboBox>()
-            .Append(AccountColorComboBox).Append(AccountTitleModeComboBox)
+            .Append(AccountLauncherAccentComboBox).Append(AccountColorComboBox).Append(AccountTitleModeComboBox)
             .Append(ConnectionSettingsControl.OpenComboBox).FirstOrDefault(combo => combo?.IsDropDownOpen == true);
         bool repositoryMenuOpen = _selectedIndex >= 0 &&
             _selectedIndex == Array.IndexOf(_categories, SavesButton) &&
@@ -1675,17 +1843,20 @@ public sealed partial class SettingsPane : UserControl
     }
 
     private bool IsAccountPreferenceField(Control control) =>
-        ReferenceEquals(control, AccountColorComboBox) || ReferenceEquals(control, AccountTitleModeComboBox) ||
-        ReferenceEquals(control, AccountTitleListView) || ReferenceEquals(control, AccountPreferencesSaveButton);
+        ReferenceEquals(control, AccountLauncherAccentComboBox) || ReferenceEquals(control, AccountColorComboBox) ||
+        ReferenceEquals(control, AccountTitleModeComboBox) || ReferenceEquals(control, AccountTitleListView) ||
+        ReferenceEquals(control, AccountPreferencesSaveButton) || ReferenceEquals(control, OpenAuthorizationButton) ||
+        ReferenceEquals(control, AccountActionButton);
 
     private Control[] AccountPreferenceStops()
     {
-        if (!_accountPreferencesReady || AccountPreferencesCard.Visibility != Visibility.Visible)
-            return Array.Empty<Control>();
-        return new Control[]
-        {
-            AccountColorComboBox, AccountTitleModeComboBox, AccountTitleListView, AccountPreferencesSaveButton,
-        }.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled).ToArray();
+        var stops = new List<Control>();
+        if (AccountLauncherAccentCard.Visibility == Visibility.Visible)
+            stops.Add(AccountLauncherAccentComboBox);
+        if (_accountPreferencesReady && AccountPreferencesCard.Visibility == Visibility.Visible)
+            stops.AddRange([AccountColorComboBox, AccountTitleModeComboBox, AccountTitleListView, AccountPreferencesSaveButton]);
+        stops.AddRange([OpenAuthorizationButton, AccountActionButton]);
+        return stops.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled).ToArray();
     }
 
     private Control? FindAdjacentAccountPreference(Control field, int direction)
@@ -1727,18 +1898,14 @@ public sealed partial class SettingsPane : UserControl
             stops.AddRange(RepositorySettingsControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, RepositoryButton))
             stops.AddRange(RepositoryManageControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
+        else if (_selectedIndex == Array.IndexOf(_categories, PrecompileButton))
+            stops.AddRange(PrecompileControl.FocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, PersonalizationButton))
             stops.AddRange(_appearanceFields.Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, ConnectionButton))
             stops.AddRange(ConnectionFocusStops().Where(control => control.Visibility == Visibility.Visible && control.IsEnabled));
         else if (_selectedIndex == Array.IndexOf(_categories, AccountButton))
-        {
             stops.AddRange(AccountPreferenceStops());
-            if (OpenAuthorizationButton.Visibility == Visibility.Visible && OpenAuthorizationButton.IsEnabled)
-                stops.Add(OpenAuthorizationButton);
-            if (AccountActionButton.Visibility == Visibility.Visible && AccountActionButton.IsEnabled)
-                stops.Add(AccountActionButton);
-        }
         else if (_selectedIndex == Array.IndexOf(_categories, UpdatesButton))
             stops.AddRange(UpdateFocusStops());
 
@@ -1769,12 +1936,18 @@ public sealed partial class SettingsPane : UserControl
     private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(ThemeComboBox) is string tag && Enum.TryParse<AppearanceTheme>(tag, true, out var value)) Commit(_appearance with { Theme = value }); }
     private void ThemeColorComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
-        if (!_appearanceReady || ThemeColorComboBox.SelectedValue is not string id)
+        if (!_appearanceReady || sender is not ComboBox { SelectedValue: string id })
             return;
         Commit(_appearance with { LauncherAccentId = string.IsNullOrEmpty(id) ? null : id });
     }
     private void WindowStyleComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(WindowStyleComboBox) is string tag && Enum.TryParse<AppearanceWindowStyle>(tag, true, out var value)) Commit(_appearance with { WindowStyle = value }); }
     private void MaterialComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args) { if (_appearanceReady && GetTag(MaterialComboBox) is string tag && Enum.TryParse<AppearanceMaterial>(tag, true, out var value)) Commit(_appearance with { Material = value }); }
+    private void MotionEffectsComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (_appearanceReady && GetTag(MotionEffectsComboBox) is string tag &&
+            Enum.TryParse<AppearanceMotionEffects>(tag, true, out var value))
+            Commit(_appearance with { MotionEffects = value });
+    }
     private void WindowRatioComboBox_SelectionChanged(object sender, SelectionChangedEventArgs args)
     {
         if (_appearanceReady && GetTag(WindowRatioComboBox) is string tag && Enum.TryParse<AppearanceAspectRatio>(tag, out var ratio))
@@ -1843,10 +2016,10 @@ public sealed partial class SettingsPane : UserControl
             CompleteAnimation(opening, generation);
             return;
         }
-        int durationMs = opening ? 340 : 250;
+        int durationMs = opening ? 250 : 240;
         var storyboard = new Storyboard();
         AddSpline(PaneTranslation, nameof(TranslateTransform.X), PaneTranslation.X, opening ? 0 : -PaneWidth, durationMs);
-        AddSpline(OverlayRoot, nameof(UIElement.Opacity), OverlayRoot.Opacity, opening ? 1 : 0, opening ? 280 : 220);
+        AddSpline(OverlayRoot, nameof(UIElement.Opacity), OverlayRoot.Opacity, opening ? 1 : 0, opening ? 190 : 150);
         if (!opening && DetailPane.Visibility == Visibility.Visible)
             AddSpline(PageTranslation, nameof(TranslateTransform.X), PageTranslation.X, -DetailWidth, durationMs);
         storyboard.Completed += (_, _) => CompleteAnimation(opening, generation);
@@ -1855,7 +2028,7 @@ public sealed partial class SettingsPane : UserControl
 
         void AddSpline(DependencyObject target, string property, double from, double to, int ms)
         {
-            var anim = new DoubleAnimationUsingKeyFrames { EnableDependentAnimation = true };
+            var anim = new DoubleAnimationUsingKeyFrames { };
             anim.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = from });
             anim.KeyFrames.Add(new SplineDoubleKeyFrame
             {
@@ -1887,7 +2060,7 @@ public sealed partial class SettingsPane : UserControl
                 FocusSelectedCategory();
                 return;
             }
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
             {
                 if (generation != _animationGeneration || !_isOpen || _isClosing)
                     return;
@@ -1901,4 +2074,10 @@ public sealed partial class SettingsPane : UserControl
     private double PaneWidth => PaneSurface.Width > 0 ? PaneSurface.Width : NavigationPaneWidth;
     private double DetailWidth => DetailPane.Width > 0 ? DetailPane.Width : 680;
     private const double NavigationPaneWidth = 264;
+
+    /// <summary>
+    /// 详情页宽度上限。超过这个宽度就"紧挨一级栏右侧显示"，右边留窗口底色 ——
+    /// 卡片拉得太宽，一行文字会跑到很难扫读的长度。
+    /// </summary>
+    private const double MaxDetailPaneWidth = 1280;
 }

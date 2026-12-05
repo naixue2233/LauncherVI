@@ -4,6 +4,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.UI;
+using Microsoft.UI.Xaml.Media;
 using Windows.UI.ViewManagement;
 using Color = Windows.UI.Color;
 
@@ -12,14 +13,17 @@ namespace LauncherVI;
 internal enum AppearanceTheme { Light, Dark, System }
 internal enum AppearanceWindowStyle { Windows10, Windows11 }
 internal enum AppearanceMaterial { Solid, Mica, MicaAlt, AcrylicThin, AcrylicBase }
+// 「动态效果」只有两档：完整保留 in-app 毛玻璃；极速把每一层毛玻璃换成等效的半透明实色。
+// 默认 Full，旧配置文件没有这个字段时也按 Full 读，避免升级后界面突然变得更平。
+internal enum AppearanceMotionEffects { Full, Speed }
 internal enum AppearanceAspectRatio { Ratio16x9, Ratio16x10 }
 internal enum AppearanceScaleMode { System, Adaptive, Custom }
 
 internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, AppearanceWindowStyle WindowStyle,
-    AppearanceMaterial Material, int? UiScale, AppearanceAspectRatio WindowRatio, AppearanceScaleMode ScaleMode,
-    string? ActiveThemePackId, bool UseLauncherIntro, bool UseThemeColorOverride, bool UseGameLoadingScreen,
-    string? SelectedKeySoundProfileId, int LoadingStatusBarScalePercent, bool EnableSettingsRail, string[] PinnedSettingsPages,
-    string? LauncherAccentId)
+    AppearanceMaterial Material, AppearanceMotionEffects MotionEffects, int? UiScale, AppearanceAspectRatio WindowRatio,
+    AppearanceScaleMode ScaleMode, string? ActiveThemePackId, bool UseLauncherIntro, bool UseThemeColorOverride,
+    bool UseGameLoadingScreen, string? SelectedKeySoundProfileId, int LoadingStatusBarScalePercent,
+    bool EnableSettingsRail, string[] PinnedSettingsPages, string? LauncherAccentId)
 {
     internal const int MinimumUiScale = 75;
     internal const int MaximumUiScale = 125;
@@ -37,10 +41,27 @@ internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, Appeara
         "gameDirectory", "launchParams", "savesSection", "precompile",
         "updates", "about",
     ];
-    internal static LauncherAppearanceSettings Defaults { get; } = new(AppearanceTheme.Light,
+    internal static LauncherAppearanceSettings Defaults { get; } = new(AppearanceTheme.Dark,
         OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? AppearanceWindowStyle.Windows11 : AppearanceWindowStyle.Windows10,
-        AppearanceMaterial.Solid, null, AppearanceAspectRatio.Ratio16x9, AppearanceScaleMode.System,
-        null, false, false, false, null, 100, false, DefaultPinnedSettingsPages, null);
+        // 材质默认云母（Mica）：纯色底在 Win11 上显得"没做好"，而云母是系统原生的；
+   // 极速动态效果会把生效材质强制成纯色，但**不改用户存的这个值**。
+   AppearanceMaterial.Mica, AppearanceMotionEffects.Full, null, AppearanceAspectRatio.Ratio16x9,
+        AppearanceScaleMode.System, null, false, false, false, null, 100, false, DefaultPinnedSettingsPages, null);
+
+    /// <summary>
+    /// 动态效果的非法值兜底。用字符串解析而不是让 JSON 转换器抛异常：一个写坏的字段
+    /// 不应该把整份外观设置（主题、材质、缩放…）一起打回默认值。
+    /// </summary>
+    internal static AppearanceMotionEffects NormalizeMotionEffects(string? value) =>
+        Enum.TryParse(value, ignoreCase: true, out AppearanceMotionEffects effects) &&
+        Enum.IsDefined(effects) ? effects : AppearanceMotionEffects.Full;
+
+    /// <summary>
+    /// 极速档临时把材质降级成纯色。只影响「生效值」，<see cref="Material"/> 仍是用户真正选的那一项，
+    /// 所以切回完整档时材质会原样恢复，绝不会把 Mica / 亚克力写成 Solid 存进配置。
+    /// </summary>
+    internal AppearanceMaterial EffectiveMaterial =>
+        MotionEffects == AppearanceMotionEffects.Speed ? AppearanceMaterial.Solid : Material;
 
     internal static string[] NormalizePinnedSettingsPages(string[]? pages)
     {
@@ -80,10 +101,10 @@ internal static class LauncherAppearanceFile
     };
 
     private sealed record StoredAppearance(AppearanceTheme? Theme, AppearanceWindowStyle? WindowStyle,
-        AppearanceMaterial? Material, int? UiScale, AppearanceAspectRatio? WindowRatio, AppearanceScaleMode? ScaleMode,
-        string? ActiveThemePackId, bool? UseLauncherIntro, bool? UseThemeColorOverride, bool? UseGameLoadingScreen,
-        string? SelectedKeySoundProfileId, int? LoadingStatusBarScalePercent, bool? EnableSettingsRail, string[]? PinnedSettingsPages,
-        string? LauncherAccentId);
+        AppearanceMaterial? Material, string? MotionEffects, int? UiScale, AppearanceAspectRatio? WindowRatio,
+        AppearanceScaleMode? ScaleMode, string? ActiveThemePackId, bool? UseLauncherIntro, bool? UseThemeColorOverride,
+        bool? UseGameLoadingScreen, string? SelectedKeySoundProfileId, int? LoadingStatusBarScalePercent,
+        bool? EnableSettingsRail, string[]? PinnedSettingsPages, string? LauncherAccentId);
 
     internal static LauncherAppearanceSettings Load()
     {
@@ -98,7 +119,7 @@ internal static class LauncherAppearanceFile
 
             var mode = stored.ScaleMode ?? (stored.UiScale.HasValue ? AppearanceScaleMode.Custom : defaults.ScaleMode);
             return new LauncherAppearanceSettings(stored.Theme ?? defaults.Theme, stored.WindowStyle ?? defaults.WindowStyle,
-                stored.Material ?? defaults.Material,
+                stored.Material ?? defaults.Material, LauncherAppearanceSettings.NormalizeMotionEffects(stored.MotionEffects),
                 stored.UiScale is >= LauncherAppearanceSettings.MinimumUiScale and <= LauncherAppearanceSettings.MaximumUiScale
                     ? stored.UiScale : defaults.UiScale,
                 stored.WindowRatio ?? defaults.WindowRatio, mode,
@@ -274,11 +295,11 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
             ? (dark ? Rgb(0x3F454D) : Rgb(0xDDE1E6))
             : (dark ? Rgb(0x3E3147) : Rgb(0xE8D6E1));
         bool hasLauncherAccent = TryGetAccentPresetColor(launcherAccentId, out var launcherAccent);
-        // Default accent: GTA Vice City Pink (vibrant rose-magenta with crisp white text in Light >=4.5:1, neon pink in Dark).
+        // Keep the Vice City preset distinct from the default crimson.
         var defaultVicePink = dark ? Rgb(0xFF5C9D) : Rgb(0xD62B6C);
         if (hasLauncherAccent && string.Equals(launcherAccentId, "vice-city-pink", StringComparison.Ordinal))
             launcherAccent = defaultVicePink;
-        var accent = hasLauncherAccent ? launcherAccent : hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : defaultVicePink;
+        var accent = hasLauncherAccent ? launcherAccent : hasThemeAccent ? themeAccent : hasAccountAccent ? accountAccent : (dark ? Rgb(0xD12A45) : Rgb(0xB91D39));
         if (hasAccountAccent && !hasThemeAccent && !hasLauncherAccent)
         {
             background = Mix(background, accent, dark ? 0.05 : 0.08);
@@ -319,6 +340,20 @@ internal readonly record struct LauncherPalette(Color Background, Color Surface,
     }
 
     internal static Color WithAlpha(Color color, byte alpha) => ColorHelper.FromArgb(alpha, color.R, color.G, color.B);
+
+    /// <summary>
+    /// 「极速」档把一层 AcrylicBrush 换成等效的压暗实色：颜色取它的 TintColor，
+    /// 不透明度取 TintOpacity（Acrylic 的着色层强度）。刻意不参考 FallbackColor ——
+    /// 那是系统不支持毛玻璃时的兜底，拿它当速度档的近似会把半透明遮罩变成一堵实心墙。
+    /// </summary>
+    internal static Color SpeedTint(AcrylicBrush acrylic) =>
+        WithAlpha(acrylic.TintColor, (byte)Math.Round(Math.Clamp(acrylic.TintOpacity, 0d, 1d) * 255d));
+
+    /// <summary>
+    /// 设置面板用的不透明压暗：设置抽屉本身要"平"，不能透出后面的内容，
+    /// 而它下面那层背景遮罩仍然保持半透明压暗。所以这里单独给一个全不透明的折算式。
+    /// </summary>
+    internal static Color OpaqueSpeedTint(AcrylicBrush acrylic) => WithAlpha(acrylic.TintColor, 255);
 
     internal static Color Mix(Color from, Color to, double amount)
     {

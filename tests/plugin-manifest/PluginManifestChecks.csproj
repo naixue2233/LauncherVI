@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>PluginManifestChecks</AssemblyName>
+    <RootNamespace>LauncherVI.PluginManifestChecks</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <!-- 契约里只链接不依赖 WinUI 的那两个文件，测试因此可以在控制台里跑。 -->
+    <Compile Include="../../LauncherVI.PluginApi/PluginManifest.cs" Link="PluginManifest.cs" />
+    <Compile Include="../../LauncherVI.PluginApi/UiNode.cs" Link="UiNode.cs" />
+  </ItemGroup>
+</Project>

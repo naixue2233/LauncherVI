@@ -6,10 +6,11 @@ using System.Text;
 namespace LauncherVI.Engine;
 
 /// <summary>
-/// Archive extraction for release assets.
+/// Archive extraction for release assets and save archives.
 /// Zip is handled in managed code with explicit limits (entry count, expanded
-/// size, path traversal, reparse points); tar/7z fall back to the bundled
-/// Windows <c>tar.exe</c>, which also reads zip.
+/// size, path traversal, reparse points); other mainstream archive formats
+/// (.7z, .rar, .tar.*, .cab, .iso, etc.) use the bundled Windows <c>tar.exe</c>
+/// (libarchive) with optional fallback to locally installed 7-Zip / WinRAR tools.
 /// </summary>
 internal static class LauncherArchive
 {
@@ -18,17 +19,31 @@ internal static class LauncherArchive
 
     internal static string KindOf(string? name)
     {
-        string lower = (name ?? string.Empty).ToLowerInvariant();
-        if (lower.EndsWith(".zip")) return "zip";
-        if (lower.EndsWith(".7z")) return "7z";
-        if (lower.EndsWith(".tar.gz") || lower.EndsWith(".tgz")) return "tar.gz";
-        if (lower.EndsWith(".tar")) return "tar";
-        if (lower.EndsWith(".exe") || lower.EndsWith(".msi")) return "installer";
-        if (lower.EndsWith(".rar")) return "rar";
+        string lower = (name ?? string.Empty).Trim().ToLowerInvariant();
+        if (lower.EndsWith(".tar.gz", StringComparison.Ordinal) || lower.EndsWith(".tgz", StringComparison.Ordinal)) return "tar.gz";
+        if (lower.EndsWith(".tar.bz2", StringComparison.Ordinal) || lower.EndsWith(".tbz2", StringComparison.Ordinal)
+            || lower.EndsWith(".tbz", StringComparison.Ordinal)) return "tar.bz2";
+        if (lower.EndsWith(".tar.xz", StringComparison.Ordinal) || lower.EndsWith(".txz", StringComparison.Ordinal)) return "tar.xz";
+        if (lower.EndsWith(".tar.zst", StringComparison.Ordinal) || lower.EndsWith(".tzst", StringComparison.Ordinal)) return "tar.zst";
+        if (lower.EndsWith(".tar.lzma", StringComparison.Ordinal) || lower.EndsWith(".tlz", StringComparison.Ordinal)) return "tar.lzma";
+        if (lower.EndsWith(".zip", StringComparison.Ordinal)) return "zip";
+        if (lower.EndsWith(".7z", StringComparison.Ordinal)) return "7z";
+        if (lower.EndsWith(".rar", StringComparison.Ordinal)) return "rar";
+        if (lower.EndsWith(".tar", StringComparison.Ordinal)) return "tar";
+        if (lower.EndsWith(".gz", StringComparison.Ordinal)) return "gz";
+        if (lower.EndsWith(".bz2", StringComparison.Ordinal)) return "bz2";
+        if (lower.EndsWith(".xz", StringComparison.Ordinal)) return "xz";
+        if (lower.EndsWith(".zst", StringComparison.Ordinal)) return "zst";
+        if (lower.EndsWith(".lzma", StringComparison.Ordinal)) return "lzma";
+        if (lower.EndsWith(".cab", StringComparison.Ordinal)) return "cab";
+        if (lower.EndsWith(".iso", StringComparison.Ordinal)) return "iso";
+        if (lower.EndsWith(".lzh", StringComparison.Ordinal) || lower.EndsWith(".lha", StringComparison.Ordinal)) return "lzh";
+        if (lower.EndsWith(".cpio", StringComparison.Ordinal)) return "cpio";
+        if (lower.EndsWith(".exe", StringComparison.Ordinal) || lower.EndsWith(".msi", StringComparison.Ordinal)) return "installer";
         return "other";
     }
 
-    internal static bool IsExtractable(string? name) => KindOf(name) is "zip" or "7z" or "tar.gz" or "tar";
+    internal static bool IsExtractable(string? name) => KindOf(name) is not ("installer" or "other");
 
     /// <summary>
     /// Extract <paramref name="archive"/> into <paramref name="destination"/>.
@@ -39,12 +54,25 @@ internal static class LauncherArchive
     {
         LauncherPaths.EnsureDir(destination);
         string kind = KindOf(archive);
-        return kind switch
+        if (kind == "zip")
         {
-            "zip" => await ExtractZipAsync(archive, destination, log, cancellation).ConfigureAwait(false),
-            "7z" or "tar.gz" or "tar" => await ExtractWithTarAsync(archive, destination, log, cancellation).ConfigureAwait(false),
-            _ => throw new NotSupportedException($"不支持的压缩格式：{Path.GetExtension(archive)}"),
-        };
+            try
+            {
+                return await ExtractZipAsync(archive, destination, log, cancellation).ConfigureAwait(false);
+            }
+            catch (NotSupportedException)
+            {
+                // 托管 ZipArchive 不支持的压缩算法（如 Deflate64 / LZMA / Zstd）回落到系统 libarchive / 7-Zip。
+                ResetDirectory(destination);
+                return await ExtractWithExternalToolsAsync(archive, destination, kind, log, cancellation)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        if (kind is "installer" or "other")
+            throw new NotSupportedException($"不支持的压缩格式：{Path.GetExtension(archive)}");
+
+        return await ExtractWithExternalToolsAsync(archive, destination, kind, log, cancellation).ConfigureAwait(false);
     }
 
     private static async Task<IReadOnlyList<string>> ExtractZipAsync(string archive, string destination,
@@ -113,22 +141,116 @@ internal static class LauncherArchive
         return written;
     }
 
-    private static async Task<IReadOnlyList<string>> ExtractWithTarAsync(string archive, string destination,
-        Action<string>? log, CancellationToken cancellation)
+    private static void ResetDirectory(string destination)
+    {
+        LauncherPaths.DeleteTree(destination);
+        LauncherPaths.EnsureDir(destination);
+    }
+
+    private static async Task<IReadOnlyList<string>> ExtractWithExternalToolsAsync(string archive, string destination,
+        string kind, Action<string>? log, CancellationToken cancellation)
     {
         string tar = LauncherProcess.SystemTool("tar.exe") ?? "tar";
-        var result = await RunBoundedTarAsync(tar, ["-xf", archive, "-C", destination],
+        var result = await RunBoundedExtractorAsync(tar, ["-xf", archive, "-C", destination],
             destination, log, cancellation).ConfigureAwait(false);
         if (!result.Ok)
         {
-            LauncherPaths.DeleteTree(destination);
-            LauncherPaths.EnsureDir(destination);
-            var retry = await RunBoundedTarAsync(tar, ["-xf", archive, "-C", destination, "--force-local"],
+            ResetDirectory(destination);
+            var retry = await RunBoundedExtractorAsync(tar, ["-xf", archive, "-C", destination, "--force-local"],
                 destination, log, cancellation).ConfigureAwait(false);
-            if (!retry.Ok)
-                throw new InvalidOperationException($"解压失败：{LauncherProcess.FirstLine(retry.Combined)}");
+            result = retry;
         }
 
+        if (!result.Ok && FindSevenZip() is { } sevenZip)
+        {
+            ResetDirectory(destination);
+            result = await RunBoundedExtractorAsync(sevenZip, ["x", "-y", "-p-", $"-o{destination}", archive],
+                destination, log, cancellation).ConfigureAwait(false);
+        }
+
+        if (!result.Ok && kind == "rar" && FindUnrar() is { } unrar)
+        {
+            ResetDirectory(destination);
+            string destArg = destination.EndsWith(Path.DirectorySeparatorChar)
+                ? destination
+                : destination + Path.DirectorySeparatorChar;
+            result = await RunBoundedExtractorAsync(unrar, ["x", "-y", "-o+", "-p-", archive, destArg],
+                destination, log, cancellation).ConfigureAwait(false);
+        }
+
+        if (!result.Ok)
+        {
+            string reason = LauncherProcess.FirstLine(result.Combined);
+            if (kind == "rar" && FindSevenZip() is null && FindUnrar() is null && reason.Length == 0)
+                reason = "当前系统内置解压工具不支持此 RAR 格式，请安装 7-Zip 或 WinRAR 后重试";
+            throw new InvalidOperationException($"解压失败：{reason}");
+        }
+
+        var written = CollectWrittenFiles(destination);
+        log?.Invoke($"解压完成：{written.Count} 个文件");
+        return written;
+    }
+
+    private static string? FindSevenZip() =>
+        FindInstalledTool("7z.exe",
+            @"7-Zip\7z.exe",
+            @"7-Zip\7za.exe");
+
+    private static string? FindUnrar() =>
+        FindInstalledTool("UnRAR.exe",
+            @"WinRAR\UnRAR.exe",
+            @"WinRAR\WinRAR.exe")
+        ?? FindOnPath("WinRAR.exe");
+
+    private static string? FindInstalledTool(string pathCommand, params string[] programFilesRelativePaths)
+    {
+        if (FindOnPath(pathCommand) is { } onPath)
+            return onPath;
+
+        foreach (var folder in new[]
+                 {
+                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                 })
+        {
+            if (string.IsNullOrWhiteSpace(folder))
+                continue;
+            foreach (string relative in programFilesRelativePaths)
+            {
+                string candidate = Path.Combine(folder, relative);
+                if (File.Exists(candidate))
+                    return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static string? FindOnPath(string fileName)
+    {
+        string? pathVariable = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathVariable))
+            return null;
+
+        foreach (string raw in pathVariable.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string directory = raw.Trim().Trim('"');
+            if (directory.Length == 0)
+                continue;
+            try
+            {
+                string candidate = Path.Combine(directory, fileName);
+                if (File.Exists(candidate))
+                    return candidate;
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+        return null;
+    }
+
+    private static List<string> CollectWrittenFiles(string destination)
+    {
         var written = new List<string>();
         string root = Path.GetFullPath(destination);
         var stack = new Stack<string>();
@@ -141,8 +263,8 @@ internal static class LauncherArchive
                 foreach (string file in Directory.EnumerateFiles(current))
                 {
                     written.Add(Path.GetRelativePath(root, file));
-                    if (written.Count > MaxEntries)
-                        break;
+                    if (written.Count >= MaxEntries)
+                        return written;
                 }
                 foreach (string dir in Directory.EnumerateDirectories(current))
                 {
@@ -155,16 +277,15 @@ internal static class LauncherArchive
             {
             }
         }
-        log?.Invoke($"解压完成：{written.Count} 个文件");
         return written;
     }
 
-    private static async Task<ProcessResult> RunBoundedTarAsync(string tar, IEnumerable<string> arguments,
+    private static async Task<ProcessResult> RunBoundedExtractorAsync(string executable, IEnumerable<string> arguments,
         string destination, Action<string>? log, CancellationToken cancellation)
     {
         using var process = new Process
         {
-            StartInfo = LauncherProcess.StartInfo(tar, arguments, destination),
+            StartInfo = LauncherProcess.StartInfo(executable, arguments, destination),
             EnableRaisingEvents = true,
         };
         var output = new StringBuilder();
@@ -183,6 +304,11 @@ internal static class LauncherArchive
         {
             if (!process.Start())
                 return new ProcessResult(-1, string.Empty, "无法启动解压程序");
+            if (process.StartInfo.RedirectStandardInput)
+            {
+                try { process.StandardInput.Close(); }
+                catch (IOException) { }
+            }
         }
         catch (Exception startError) when (startError is System.ComponentModel.Win32Exception or InvalidOperationException)
         {

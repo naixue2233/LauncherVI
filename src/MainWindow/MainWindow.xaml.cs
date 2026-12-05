@@ -54,6 +54,9 @@ public sealed partial class MainWindow : Window
         RepositoryPicker.OpenRequested += (_, _) => RepositoryPickerPanel.Show(SelectedRepository);
         // 面板里的进入/返回走主题音效，和键盘导航保持一致。
         RepositoryPickerPanel.SoundRequested += (_, id) => PlayThemeSound(id);
+        // 日志页与画面参数浮层的 Esc / 返回 / 关闭 / 点背板：同一个入口，同一声音。
+        ConsolePane.SoundRequested += (_, id) => PlayThemeSound(id);
+        ParamsFlyout.SoundRequested += (_, id) => PlayThemeSound(id);
         // 目录刷新后记住的版本可能已经不存在，面板会清掉它；这里跟着把按钮与副标题重算一遍。
         RepositoryPickerPanel.SelectionAdjusted += (_, _) => RefreshSelectionAfterCatalog();
         RepositoryPickerPanel.CustomRepositoryRequested += async (_, _) => await ConfigureCustomRepositoryAsync();
@@ -65,8 +68,6 @@ public sealed partial class MainWindow : Window
         ShowGreetingPresence(null, loading: true);
         InitializeAppearance();
         InitializeThemeSystem();
-        // 仓库面板的圆角跟窗口风格走；ApplyWindowStyle 只在外观变化时才跑，启动这里要先对一次。
-        RepositoryPickerPanel.ApplyCornerStyle(_appearance.WindowStyle == AppearanceWindowStyle.Windows11);
         ApplyConfiguration(_configuration, deferPanelLoad: true);
         // 官网背景图在 Root_Loaded 之后再应用：窗口构造期间解码并赋值位图会和首次
         // 布局竞争，正是启动时 stowed exception（0xC000027B）的来源之一。
@@ -388,7 +389,7 @@ public sealed partial class MainWindow : Window
         {
             AnimateEntrance(TitleBarContent, TimeSpan.Zero, fadeFrom: 1);
             AnimateEntrance(GreetingPanel, TimeSpan.Zero, fadeFrom: 0.75);
-            AnimateEntrance(ControlPanel, TimeSpan.FromMilliseconds(40), fadeFrom: 0.75);
+            AnimateEntrance(ControlPanel, TimeSpan.FromMilliseconds(20), fadeFrom: 0.75);
         }
         UpdateFocusTargets();
         UpdateCaptionInset();
@@ -402,6 +403,7 @@ public sealed partial class MainWindow : Window
             RefreshRepositoryList();
             InitializeUpdateSupport();
             InitializePortUpdates();
+            InitializeHomeCanvas();
             StartIconPrefetch();
             _ = StartupStepAsync("greeting", RefreshGreetingPresenceAsync());
             _ = StartupStepAsync("account-session", RestoreAccountAsync());
@@ -469,12 +471,12 @@ public sealed partial class MainWindow : Window
         var storyboard = new Storyboard();
         if (fadeFrom < 1)
         {
-            var opacity = new DoubleAnimation { From = fadeFrom, To = 1, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(220), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            var opacity = new DoubleAnimation { From = fadeFrom, To = 1, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(160), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
             Storyboard.SetTarget(opacity, element);
             Storyboard.SetTargetProperty(opacity, "Opacity");
             storyboard.Children.Add(opacity);
         }
-        var movement = new DoubleAnimation { From = 6, To = 0, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(260), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+        var movement = new DoubleAnimation { From = 6, To = 0, BeginTime = delay, Duration = TimeSpan.FromMilliseconds(240), EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
         Storyboard.SetTarget(movement, translation);
         Storyboard.SetTargetProperty(movement, "Y");
         storyboard.Children.Add(movement);
@@ -512,15 +514,37 @@ public sealed partial class MainWindow : Window
             return;
 
         args.Handled = true;
-        RepositoryPickerPanel.Dismiss();
+        // 焦点漏到外壳时也是用户在按 Esc 关面板，所以走面板自己的返回入口，
+        // 免得这条兜底路径关得掉面板却没有声音。
+        RepositoryPickerPanel.RequestBack();
     }
 
     private void SettingsButton_Click(object sender, RoutedEventArgs args)    {
         if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
             return;
         RepositoryPickerPanel.Dismiss();
+        AnimateSettingsGear();
         SetMainInteractive(false);
         PreferencesPane.Open(SettingsButton, _reduceMotion, _text.Get);
+    }
+
+    private void AnimateSettingsGear()
+    {
+        if (_reduceMotion)
+            return;
+
+        SettingsGearRotation.Angle = 0;
+        var turn = new DoubleAnimation
+        {
+            To = 90,
+            Duration = TimeSpan.FromMilliseconds(360),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+        };
+        Storyboard.SetTarget(turn, SettingsGearRotation);
+        Storyboard.SetTargetProperty(turn, "Angle");
+        var storyboard = new Storyboard();
+        storyboard.Children.Add(turn);
+        storyboard.Begin();
     }
 
     private void SetMainInteractive(bool enabled)
@@ -607,8 +631,14 @@ public sealed partial class MainWindow : Window
                 return _appearance.EnableSettingsRail ? LaunchButton : SettingsButton;
             return null;
         }
+        // 快捷栏关闭时，设置按钮占的就是最左那一格 —— 此时从「一键部署」往左应该先落在设置上，
+        // 再往左才到账号；直接跳到账号等于把设置那一格跳过去了。
         if (ReferenceEquals(source, LaunchButton) && direction == FocusNavigationDirection.Left)
+        {
+            if (!_appearance.EnableSettingsRail && SettingsButton.Visibility == Visibility.Visible)
+                return SettingsButton;
             return GreetingAvatarButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
+        }
         if (ReferenceEquals(source, SettingsButton) && direction == FocusNavigationDirection.Left)
             return SettingsButton.Visibility == Visibility.Visible ? GreetingAvatarButton : null;
 
@@ -683,7 +713,7 @@ public sealed partial class MainWindow : Window
             return;
 
         if (!_reduceMotion)
-            AnimateFocus(element, 1.035, TimeSpan.FromMilliseconds(230));
+            AnimateFocus(element, 1.025, TimeSpan.FromMilliseconds(150));
     }
 
     private void FocusControl_LostFocus(object sender, RoutedEventArgs args)
@@ -736,25 +766,19 @@ public sealed partial class MainWindow : Window
         LauncherRuntime.Save();
     }
 
-    private void RepositoryPicker_SelectionChanged(object? sender, EventArgs args)
-    {
-        string repo = RepositoryPickerPanel.SelectedRepo;
-        if (repo.Length > 0)
-            RepositoryPicker.ShowSelection(repo,
-                LauncherRuntime.Catalog.Find(repo)?.Title ?? repo,
-                DescribeRepositoryDetail(repo),
-                LauncherRuntime.Catalog.Find(repo)?.IconPath ?? string.Empty,
-                _text.Get("repository"));
-        UpdateLaunchHint();
-        UpdateLaunchAvailability();
-        PersistSelectedRepository();
-    }
+    private void RepositoryPicker_SelectionChanged(object? sender, EventArgs args) => RefreshSelectionAfterCatalog();
 
     private async void LaunchButton_Click(object sender, RoutedEventArgs args)
     {
         if (PreferencesPane.IsOpen)
             return;
         PlayThemeSound("selected");
+        // 没选游戏目录：这个按钮此刻写着「选择游戏目录」，先选目录，绝不进启动流程。
+        if (!LauncherRuntime.HasGameDirectory)
+        {
+            await ChooseGameDirectoryAsync();
+            return;
+        }
         await RunLaunchFlowAsync();
     }
 

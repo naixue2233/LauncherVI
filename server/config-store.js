@@ -262,7 +262,7 @@ class LauncherConfigStore {
     return clone(this.config);
   }
 
-  async save(input, expectedEtag) {
+  async save(input, expectedEtag, beforeCommit) {
     let release;
     const previousWrite = this.writeTail;
     this.writeTail = new Promise(resolve => { release = resolve; });
@@ -274,6 +274,7 @@ class LauncherConfigStore {
         throw error;
       }
       const next = validateLauncherConfig(input);
+      if (beforeCommit) await beforeCommit();
       await atomicWriteJson(this.dataFile, next);
       this.config = next;
       this.etag = makeEtag(next);

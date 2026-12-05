@@ -177,6 +177,10 @@ public sealed partial class SettingsPane
             Background = RowBrush(_portRowSurface, "SurfaceBrush", Microsoft.UI.Colors.White),
             Child = grid,
         };
+        // 端口更新行是代码 new 的，卡片 6 / 按钮 5 的圆角跟着窗口风格走（Win10 档直角）。
+        // 按钮还没进可视树，Sweep 可能走不到它，所以单独登记一次。
+        LauncherCornerStyle.Apply(apply, Control.CornerRadiusProperty, new CornerRadius(5));
+        LauncherCornerStyle.Sweep(card);
         return card;
     }
 

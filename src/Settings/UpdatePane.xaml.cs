@@ -34,6 +34,36 @@ public sealed partial class UpdatePane : UserControl
     public UpdatePane()
     {
         InitializeComponent();
+        SizeChanged += (_, _) => UpdateResponsiveLayout();
+    }
+
+    private void UpdateResponsiveLayout()
+    {
+        if (TopRowLayout is null)
+            return;
+
+        bool stacked = ActualWidth > 0 && ActualWidth < 640;
+        if (stacked)
+        {
+            TopCol0.Width = new GridLength(1, GridUnitType.Star);
+            TopCol1.Width = new GridLength(0);
+            Grid.SetRow(VersionCard, 0);
+            Grid.SetColumn(VersionCard, 0);
+            Grid.SetColumnSpan(VersionCard, 2);
+            Grid.SetRow(StatusCard, 1);
+            Grid.SetColumn(StatusCard, 0);
+            Grid.SetColumnSpan(StatusCard, 2);
+            return;
+        }
+
+        TopCol0.Width = new GridLength(1, GridUnitType.Star);
+        TopCol1.Width = new GridLength(1.15, GridUnitType.Star);
+        Grid.SetRow(VersionCard, 0);
+        Grid.SetColumn(VersionCard, 0);
+        Grid.SetColumnSpan(VersionCard, 1);
+        Grid.SetRow(StatusCard, 0);
+        Grid.SetColumn(StatusCard, 1);
+        Grid.SetColumnSpan(StatusCard, 1);
     }
 
     /// <summary>四语文案。切语言时整页重设，再按最新状态重绘（日志与忽略提示都在 ApplyState 里）。</summary>
@@ -278,7 +308,6 @@ public sealed partial class UpdatePane : UserControl
             To = 1,
             Duration = TimeSpan.FromMilliseconds(230),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(fade, PaneBody);
         Storyboard.SetTargetProperty(fade, "Opacity");
@@ -288,7 +317,6 @@ public sealed partial class UpdatePane : UserControl
             To = 0,
             Duration = TimeSpan.FromMilliseconds(290),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(move, PaneMotion);
         Storyboard.SetTargetProperty(move, "Y");

@@ -25,7 +25,7 @@ public sealed partial class LauncherRepositoryPane
             Content = new FontIcon
             {
                 Glyph = "\uE74D",
-                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets"),
                 FontSize = 14,
             },
         };

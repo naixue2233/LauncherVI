@@ -1,13 +1,20 @@
-# 一条命令产出 alpha 安装包：发布应用 → 构建运行时助手 → Inno 编译 → 打更新包 → 生成签名清单。
-# 用法：pwsh -NoProfile -File tools\build-installer.ps1 [-Version 0.1.0-alpha.1]
+﻿# 一条命令产出 alpha 安装包：发布应用 → 构建运行时助手 → Inno 编译 → 打更新包 → 生成签名清单。
+# 用法：pwsh -NoProfile -File tools\build-installer.ps1 [-Version 0.2.0.2]
 param(
-    [string]$Version = '0.1.0-alpha.1',
+    [string]$Version = '',
     [string]$Channel = 'alpha',
     [string]$TrustFile = 'Updates\trust.alpha.json'
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+$project = Join-Path $root 'LauncherVI.csproj'
+$projectXml = [xml](Get-Content -Raw -LiteralPath $project)
+$fileVersion = [string]($projectXml.SelectSingleNode('/Project/PropertyGroup/FileVersion').'#text')
+if (-not $Version) { $Version = $fileVersion }
+if ($Version -cne $fileVersion -or $Version -cnotmatch '\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){3}\z') {
+    throw "更新包必须用项目的四段 FileVersion：$fileVersion。发布标签请传给 sync-gtahub.ps1 的 -Label。"
+}
 $publish = Join-Path (Split-Path $root -Parent) '.preview\publish'
 $appDir = Join-Path $publish 'alpha1'
 $prereqDir = Join-Path $publish 'prereq'
@@ -17,11 +24,15 @@ $dotnet = if ($env:DOTNET_ROOT) { Join-Path $env:DOTNET_ROOT 'dotnet.exe' } else
 
 Write-Host "== 1/5 发布应用（框架依赖）"
 if (Test-Path $appDir) { Remove-Item $appDir -Recurse -Force }
-& $dotnet publish (Join-Path $root 'LauncherVI.csproj') -c Release -r win-x64 -o $appDir `
+& $dotnet publish $project -c Release -r win-x64 -o $appDir `
     "-p:UpdateTrustConfigurationFile=$((Resolve-Path (Join-Path $root $TrustFile)).Path)" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "启动器构建失败（退出码 $LASTEXITCODE）" }
+$builtVersion = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $appDir 'LauncherVI.exe')).FileVersion
+if ($builtVersion -cne $Version) { throw "构建产物版本 $builtVersion 与发布版本 $Version 不一致。" }
 
 Write-Host "== 2/5 构建运行时助手"
 & $dotnet publish (Join-Path $root 'bootstrap\Prereq\LauncherVI.Prereq.csproj') -c Release -o $prereqDir | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "运行库助手构建失败（退出码 $LASTEXITCODE）" }
 
 Write-Host "== 3/5 Inno Setup 编译"
 $iscc = @(
@@ -32,6 +43,7 @@ $iscc = @(
 if (-not $iscc) { throw '找不到 ISCC.exe，请先安装 Inno Setup 6（winget install JRSoftware.InnoSetup）' }
 & $iscc "/DAppVersion=$Version" "/DAppFiles=$appDir" "/DOutputDir=$setupDir" `
     "/DPrereqExe=$prereqDir\LauncherVI.Prereq.exe" (Join-Path $root 'bootstrap\installer\installer.iss') | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "安装包构建失败（退出码 $LASTEXITCODE）" }
 
 Write-Host "== 4/5 自更新包（zip，根目录必须是 LauncherVI.exe）"
 New-Item -ItemType Directory -Force -Path $feedDir | Out-Null

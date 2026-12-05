@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <UseWinUI>true</UseWinUI>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>LauncherV.Canvas</AssemblyName>
+    <RootNamespace>LauncherV.Canvas</RootNamespace>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <!-- Build straight into the plugin folder so a rebuild is immediately usable. -->
+    <OutputPath>../</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <!--
+      WinUI is loaded once, by the launcher. A plugin that shipped its own copy would
+      produce a second set of FrameworkElement types and every cross-assembly cast would
+      fail — so nothing from the SDK may be copied next to the plugin.
+    -->
+    <SelfContained>false</SelfContained>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <PublishSingleFile>false</PublishSingleFile>
+    <EnableDefaultPriItems>false</EnableDefaultPriItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Reference-only: the compiler needs the types, the output must not carry them. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260710003"
+                      ExcludeAssets="runtime" PrivateAssets="all" />
+    <ProjectReference Include="../../../LauncherVI.PluginApi/LauncherVI.PluginApi.csproj">
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </ProjectReference>
+  </ItemGroup>
+
+  <!--
+    Belt and braces: even with ExcludeAssets above, the WinUI SDK occasionally still drops
+    native runtimes or a .pri into the output. Remove anything the host already provides so
+    the plugin folder stays just the plugin.
+  -->
+  <Target Name="StripHostProvidedAssets" AfterTargets="Build">
+    <ItemGroup>
+      <_HostProvided Include="$(OutputPath)runtimes/**/*" />
+      <_HostProvided Include="$(OutputPath)Microsoft.Web.WebView2.*" />
+      <_HostProvided Include="$(OutputPath)Microsoft.Windows.SDK.NET.dll" />
+      <_HostProvided Include="$(OutputPath)WinRT.Runtime.dll" />
+      <_HostProvided Include="$(OutputPath)$(AssemblyName).pri" />
+    </ItemGroup>
+    <Delete Files="@(_HostProvided)" ContinueOnError="true" />
+    <RemoveDir Directories="$(OutputPath)runtimes" ContinueOnError="true" />
+  </Target>
+</Project>

@@ -31,10 +31,13 @@ async function fixture(t) {
 }
 
 test('uses strict four-part versions and maps alpha and rc labels to the matching revisions', () => {
-  assert.equal(releaseVersion('0.1.0-alpha.1'), '0.1.1.0');
-  assert.equal(releaseVersion('0.1.0-rc.1'), '0.1.1.1');
-  assert.equal(releaseVersion('0.1.2-alpha'), '0.1.2.0');
+  assert.equal(releaseVersion('0.1.0-alpha.1'), '0.1.0.1');
+  assert.equal(releaseVersion('0.1.0-rc.1'), '0.1.0.1');
+  assert.equal(releaseVersion('0.1.2-alpha'), '0.1.2.1');
   assert.equal(releaseVersion('0.1.2-rc'), '0.1.2.1');
+  assert.equal(releaseVersion('0.2.0-alpha.1'), '0.2.0.1');
+  assert.equal(releaseVersion('0.2.0-alpha.2'), '0.2.0.2');
+  assert.equal(releaseVersion('0.2.0.0'), '0.2.0.0');
   assert.ok(validVersion('0.1.1.0'));
   assert.ok(!validVersion('0.1.0-alpha.1'));
   assert.ok(!validVersion('0.1.01.0'));

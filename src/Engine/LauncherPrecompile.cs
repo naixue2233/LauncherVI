@@ -81,6 +81,86 @@ internal static class LauncherPrecompile
         return Path.Combine(baseDir, LauncherPaths.Slugify(repo.Replace('/', '-').Replace('\\', '-')));
     }
 
+    // ---------------------------------------------------------------- 缓存目录预检
+
+    /// <summary>缓存预检失败发生在哪一步：建目录，还是往目录里写文件。</summary>
+    internal enum CacheProbeStep
+    {
+        None = 0,
+        Create = 1,
+        Write = 2,
+    }
+
+    /// <summary>
+    /// 缓存放得下吗：<paramref name="Dir"/> 是完整路径（报错要原样给用户），
+    /// <paramref name="Step"/> 说清失败在创建还是写入，<paramref name="Error"/> 是原始异常文本。
+    /// </summary>
+    internal readonly record struct CacheProbeResult(bool Ok, string Dir, CacheProbeStep Step, string Error)
+    {
+        internal static CacheProbeResult Success(string dir) => new(true, dir, CacheProbeStep.None, string.Empty);
+    }
+
+    /// <summary>
+    /// 启动前把缓存目录建出来、再真的写一个文件进去（写完删掉）。
+    /// <para>
+    /// 为什么必须先试写：端口要到自己的启动链路里才创建这个目录，写不了的时候报的是
+    /// <c>Access to the path '…\home\cache' is denied.</c> —— 既看不出是哪个目录（路径太长被日志截断），
+    /// 也看不出是创建失败还是写入失败，用户只能猜（issue #39 / #43）。
+    /// </para>
+    /// <para>失败只回报，不抛：要不要拦住启动由调用方决定。</para>
+    /// </summary>
+    internal static CacheProbeResult EnsureCacheWritable(string cacheDir)
+    {
+        string full = SafeFullPath(cacheDir);
+        if (full.Length == 0)
+            return new CacheProbeResult(false, cacheDir, CacheProbeStep.Create, "缓存路径无效（无法规范化）");
+
+        try
+        {
+            Directory.CreateDirectory(full);
+        }
+        catch (Exception error) when (IsCacheProbeFailure(error))
+        {
+            return new CacheProbeResult(false, full, CacheProbeStep.Create, error.Message);
+        }
+
+        if (!Directory.Exists(full))
+            return new CacheProbeResult(false, full, CacheProbeStep.Create, "创建后目录仍不存在");
+
+        string probe = Path.Combine(full, $".launchervi-write-probe-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var stream = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                byte[] payload = System.Text.Encoding.UTF8.GetBytes("launcher vi cache probe");
+                stream.Write(payload, 0, payload.Length);
+                stream.Flush(true);
+            }
+        }
+        catch (Exception error) when (IsCacheProbeFailure(error))
+        {
+            return new CacheProbeResult(false, full, CacheProbeStep.Write, error.Message);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(probe))
+                    File.Delete(probe);
+            }
+            catch (Exception error) when (IsCacheProbeFailure(error))
+            {
+                // 试写文件删不掉只是留一个 0 字节垃圾，不影响结论。
+            }
+        }
+
+        return CacheProbeResult.Success(full);
+    }
+
+    private static bool IsCacheProbeFailure(Exception error) =>
+        error is IOException or UnauthorizedAccessException or System.Security.SecurityException
+            or NotSupportedException or ArgumentException;
+
     /// <summary>端口索引文件的完整路径；没有缓存根时返回空串。</summary>
     internal static string PipelineIndexPath(string cacheDir) =>
         cacheDir.Length == 0 ? string.Empty : Path.Combine(cacheDir, "pipelines", PipelineIndexFile);
@@ -316,7 +396,8 @@ internal static class LauncherPrecompile
     internal static (int Current, int Total)? ParseCounts(string text) => LauncherPrecompileParsing.ParseCounts(text);
 
     /// <summary>Run the precompile step for one deployed port.</summary>
-    internal static async Task<(bool Ok, string Error, string CacheDir)> RunAsync(LauncherJob job, LauncherAdapter adapter,
+    internal static async Task<(bool Ok, string Error, string CacheDir, int ExitCode)> RunAsync(LauncherJob job,
+        LauncherAdapter adapter,
         LauncherSettings settings, InstalledPort installed, string gameExe, CancellationToken cancellation,
         IProgress<PrecompileProgress>? progress = null, bool showConsole = false)
     {
@@ -327,7 +408,7 @@ internal static class LauncherPrecompile
         }
         catch (InvalidOperationException error)
         {
-            return (false, error.Message, string.Empty);
+            return (false, error.Message, string.Empty, -1);
         }
 
         return await RunPlanAsync(job, plan, cancellation, progress, showConsole).ConfigureAwait(false);
@@ -337,12 +418,12 @@ internal static class LauncherPrecompile
     /// 按已展开好的契约计划运行预编译。version.json 路径先把占位符展开成
     /// <see cref="PrecompilePlan"/> 再走这里，进度解析与日志行为与适配器路径完全一致。
     /// </summary>
-    internal static async Task<(bool Ok, string Error, string CacheDir)> RunPlanAsync(LauncherJob job,
+    internal static async Task<(bool Ok, string Error, string CacheDir, int ExitCode)> RunPlanAsync(LauncherJob job,
         PrecompilePlan plan, CancellationToken cancellation, IProgress<PrecompileProgress>? progress = null,
         bool showConsole = false)
     {
         if (!File.Exists(plan.Exe))
-            return (false, $"预编译程序不存在：{plan.Exe}", plan.CacheDir);
+            return (false, $"预编译程序不存在：{plan.Exe}", plan.CacheDir, -1);
 
         LauncherPaths.EnsureDir(plan.CacheDir);
         // 开局先把"这次用的是哪个缓存、里面有没有索引"写进日志：下次现场只要看一眼这两行，
@@ -457,11 +538,11 @@ internal static class LauncherPrecompile
         catch (OperationCanceledException)
         {
             LauncherJob.KillTree(process);
-            return (false, "已取消", plan.CacheDir);
+            return (false, "已取消", plan.CacheDir, -1);
         }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            return (false, $"无法启动预编译程序：{error.Message}", plan.CacheDir);
+            return (false, $"无法启动预编译程序：{error.Message}", plan.CacheDir, -1);
         }
         finally
         {
@@ -471,7 +552,7 @@ internal static class LauncherPrecompile
         if (process.ExitCode != 0)
         {
             string detail = errorLines.Count > 0 ? $"：{errorLines[^1]}" : string.Empty;
-            return (false, $"预编译进程退出（代码 {process.ExitCode}）{detail}", plan.CacheDir);
+            return (false, $"预编译进程退出（代码 {process.ExitCode}）{detail}", plan.CacheDir, process.ExitCode);
         }
 
         // 开局没有索引 + 端口报 0 pipelines known = 这一趟根本没看见"账本"，
@@ -485,7 +566,7 @@ internal static class LauncherPrecompile
 
         job.SetProgress(100, "预编译完成", plan.CacheDir);
         job.Log("预编译完成，缓存已就绪");
-        return (true, string.Empty, plan.CacheDir);
+        return (true, string.Empty, plan.CacheDir, process.ExitCode);
     }
 
     private static double Ramp2(double elapsedSeconds) => 1 - Math.Exp(-elapsedSeconds / 180);

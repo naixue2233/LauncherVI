@@ -48,6 +48,10 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     private bool _isClosing;
     private bool _reduceMotion;
     private bool _loading = true;
+    private AppearanceMotionEffects _motionEffects = AppearanceMotionEffects.Full;
+    private bool _highContrast;
+    private SolidColorBrush? _backdropSpeedTint;
+    private SolidColorBrush? _paneSpeedTint;
     private int _animationGeneration;
     private Func<string, string> _text = key => key;
     private Control? _returnFocus;
@@ -61,6 +65,12 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
     internal event EventHandler? Dismissed;
     /// <summary>参数被改动并落盘后触发，外壳据此刷新主页的启动参数摘要。</summary>
     internal event EventHandler? ParamsChanged;
+
+    /// <summary>
+    /// 面板请求一声界面音效（当前只有 "back"）。播放器与音效档位只在外壳
+    /// （MainWindow.PlayThemeSound）里有一份，这里只说「用户做了返回手势」。
+    /// </summary>
+    internal event EventHandler<string>? SoundRequested;
 
     internal bool IsOpen => _isOpen;
 
@@ -151,6 +161,48 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         // 不查控件自己的 Resources，写在控件里完全不生效（主页启动按钮就是这种无效写法）。
         SetBrushColor("FpApplyHoverBrush", new SolidColorBrush(hoverColor));
         SetBrushColor("FpApplyPressedBrush", new SolidColorBrush(pressedColor));
+
+        _highContrast = highContrast;
+        ApplySurfaceEffects();
+    }
+
+    /// <summary>
+    /// 「启动器动态效果」的极速档：遮罩和参数面板改用等效半透明实色，不再留下任何
+    /// in-app 毛玻璃。高对比度路径本来就强制实色，档位只决定非高对比度时的笔刷。
+    /// </summary>
+    internal void SetMotionEffects(AppearanceMotionEffects effects)
+    {
+        _motionEffects = effects;
+        ApplySurfaceEffects();
+    }
+
+    private void ApplySurfaceEffects()
+    {
+        if (_highContrast)
+            return;
+
+        if (_motionEffects == AppearanceMotionEffects.Full)
+        {
+            if (!ReferenceEquals(Backdrop.Background, BackdropAcrylic))
+                Backdrop.Background = BackdropAcrylic;
+            if (!ReferenceEquals(PaneSurface.Background, PaneAcrylic))
+                PaneSurface.Background = PaneAcrylic;
+            return;
+        }
+
+        _backdropSpeedTint ??= new SolidColorBrush();
+        var backdropTint = LauncherPalette.SpeedTint(BackdropAcrylic);
+        if (_backdropSpeedTint.Color != backdropTint)
+            _backdropSpeedTint.Color = backdropTint;
+        if (!ReferenceEquals(Backdrop.Background, _backdropSpeedTint))
+            Backdrop.Background = _backdropSpeedTint;
+
+        _paneSpeedTint ??= new SolidColorBrush();
+        var paneTint = LauncherPalette.SpeedTint(PaneAcrylic);
+        if (_paneSpeedTint.Color != paneTint)
+            _paneSpeedTint.Color = paneTint;
+        if (!ReferenceEquals(PaneSurface.Background, _paneSpeedTint))
+            PaneSurface.Background = _paneSpeedTint;
     }
 
     /// <summary>把资源里的 SolidColorBrush 改成目标颜色（保持对象标识不变）。</summary>
@@ -183,6 +235,18 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         CloseButton.Focus(FocusState.Programmatic);
     }
 
+    /// <summary>
+    /// 用户发起的返回：Esc、关闭按钮、点背板。关闭中（<see cref="_isClosing"/>）直接退出，
+    /// 连按 Esc 只响一声。<c>ApplyButton</c> 不走这里 —— 那是确认，不是返回。
+    /// </summary>
+    private void RequestBack()
+    {
+        if (!_isOpen || _isClosing)
+            return;
+        SoundRequested?.Invoke(this, "back");
+        Dismiss();
+    }
+
     internal void Dismiss()
     {
         if (!_isOpen || _isClosing)
@@ -213,7 +277,6 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
             To = opening ? 0 : PaneWidthValue,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(slide, PaneTranslation);
         Storyboard.SetTargetProperty(slide, "X");
@@ -225,7 +288,6 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
             To = opening ? 1 : 0,
             Duration = duration,
             EasingFunction = easing,
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(fade, OverlayRoot);
         Storyboard.SetTargetProperty(fade, "Opacity");
@@ -398,17 +460,18 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         ParamsChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    // ApplyButton 保持 Dismiss()：它是「确认」，按规矩不套返回音效。
     private void ApplyButton_Click(object sender, RoutedEventArgs args) => Dismiss();
 
-    private void CloseButton_Click(object sender, RoutedEventArgs args) => Dismiss();
+    private void CloseButton_Click(object sender, RoutedEventArgs args) => RequestBack();
 
-    private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args) => Dismiss();
+    private void Backdrop_Tapped(object sender, TappedRoutedEventArgs args) => RequestBack();
 
     private void Pane_PreviewKeyDown(object sender, KeyRoutedEventArgs args)
     {
         if (args.Key != VirtualKey.Escape || _isClosing)
             return;
         args.Handled = true;
-        Dismiss();
+        RequestBack();
     }
 }

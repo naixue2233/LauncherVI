@@ -13,6 +13,8 @@ public sealed partial class MainWindow
         if (_launchLoadingScreenOpen)
             return;
         ParamsFlyout.Open(ParamsButton, _reduceMotion);
+        // 画面参数浮层自己有一批写死的圆角，Win10 档展开时补一遍直角。
+        SyncCornerRadiiAfterLayout(ParamsFlyout);
     }
 
     /// <summary>
@@ -26,6 +28,7 @@ public sealed partial class MainWindow
             return;
         SetMainInteractive(false);
         ConsolePane.Open(ConsoleButton, _reduceMotion);
+        SyncCornerRadiiAfterLayout(ConsolePane);
     }
 
     /// <summary>Human-readable one-line description of a job.</summary>

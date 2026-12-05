@@ -54,19 +54,23 @@ public sealed partial class RepositoryManagePane
                 LauncherPaths.DataDir,
                 settings.GameDir);
 
-            var outcome = LauncherRepositoryRemoval.Execute(plan);
+            var outcome = await Task.Run(() =>
+            {
+                var result = LauncherRepositoryRemoval.Execute(plan);
+                if (result.Ok && deleteFiles)
+                {
+                    // 版本目录删空之后把仓库目录也收掉，重装时不会留一串空壳。
+                    foreach (string folder in plan.Folders)
+                        LauncherRepositoryRemoval.PruneEmptyParents(folder, settings.EffectivePortsDir);
+                }
+                return result;
+            }).ConfigureAwait(true);
+
             if (!outcome.Ok)
             {
                 Notice(string.Format(CultureInfo.CurrentCulture, _loc("repoManageFailed"), outcome.Error));
                 Reload();
                 return;
-            }
-
-            if (deleteFiles)
-            {
-                // 版本目录删空之后把仓库目录也收掉，重装时不会留一串空壳。
-                foreach (string folder in plan.Folders)
-                    LauncherRepositoryRemoval.PruneEmptyParents(folder, settings.EffectivePortsDir);
             }
 
             ForgetRepository(repository);

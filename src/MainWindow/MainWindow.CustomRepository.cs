@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Collections.Generic;
+using System.Linq;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -37,6 +39,10 @@ public sealed partial class MainWindow
 
         var ui = LauncherRuntime.Settings.Ui;
         string path = ui.CustomRepositoryExecutable;
+        string gameDir = LauncherRuntime.Settings.GameDir;
+        var environment = ui.CustomRepositoryEnvironment is { } storedEnvironment
+            ? new Dictionary<string, string>(storedEnvironment, StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? verifiedRepo = null;
         bool busy = false;
         var theme = LauncherDialogTheme.FromPalette(_palette,
@@ -55,6 +61,14 @@ public sealed partial class MainWindow
             MaxLength = 512,
         };
         AutomationProperties.SetAutomationId(address, "CustomRepositoryAddress");
+        var gamePath = new TextBox
+        {
+            Header = _text.Get("customRepositoryGamePath"),
+            Text = gameDir.Length > 0 ? gameDir : _text.Get("customRepositoryGamePathUnset"),
+            IsReadOnly = true,
+        };
+        AutomationProperties.SetAutomationId(gamePath, "CustomRepositoryGamePath");
+        var gameHint = LauncherDialog.Text(_text.Get("customRepositoryGamePathHint"), theme);
         var file = new TextBox { Header = _text.Get("customRepositoryExecutable"), Text = path, IsReadOnly = true };
         AutomationProperties.SetAutomationId(file, "CustomRepositoryExecutable");
         var browse = new Button { Content = _text.Get("customRepositoryChoose") };
@@ -70,10 +84,58 @@ public sealed partial class MainWindow
         AutomationProperties.SetAutomationId(candidates, "CustomRepositoryDirectoryExecutables");
         var pickers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { browse, chooseDirectory } };
         var argumentEditor = RepositoryOptionDialog.CreateLocalArgumentsEditor(_text, theme, ui.CustomRepositoryArguments, out var arguments);
-        var localControls = new StackPanel { Spacing = 8, Children = { pickers, candidates, file, argumentEditor } };
-        var info = LauncherDialog.Text(string.Empty, theme);
+        var environmentBox = new TextBox
+        {
+            Header = _text.Get("customRepositoryEnvironment"),
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 48,
+            MaxHeight = 110,
+        };
+        AutomationProperties.SetAutomationId(environmentBox, "CustomRepositoryEnvironment");
         var status = new InfoBar { IsClosable = false, Severity = InfoBarSeverity.Warning };
         AutomationProperties.SetAutomationId(status, "CustomRepositoryStatus");
+        var detect = new Button
+        {
+            Content = _text.Get("customRepositoryDetectArguments"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        AutomationProperties.SetAutomationId(detect, "CustomRepositoryDetectArguments");
+        detect.Click += (_, _) =>
+        {
+            if (busy)
+                return;
+            if (!LauncherLocalRepository.TryDetectArguments(path, out var detected, out var source))
+            {
+                ShowStatus("customRepositoryDetectMissing");
+                return;
+            }
+            arguments.Text = string.Join("\r\n", detected);
+            status.Message = string.Format(_text.Get("customRepositoryDetectDoneFormat"), Path.GetFileName(source));
+            status.Severity = InfoBarSeverity.Success;
+            status.IsOpen = true;
+        };
+        var detectScript = new Button
+        {
+            Content = _text.Get("customRepositoryDetectScript"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        AutomationProperties.SetAutomationId(detectScript, "CustomRepositoryDetectScript");
+        ToolTipService.SetToolTip(detectScript, _text.Get("customRepositoryDetectScriptHint"));
+        var detectRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children = { detect, detectScript },
+        };
+        argumentEditor.Children.Insert(1, detectRow);
+        var localControls = new StackPanel
+        {
+            Spacing = 8,
+            Children = { gamePath, gameHint, file, pickers, candidates, argumentEditor, environmentBox },
+        };
+        var info = LauncherDialog.Text(string.Empty, theme);
         var content = new StackPanel { Spacing = 12, Children = { modes, info, address, localControls, status } };
         var dialog = LauncherDialog.Create(root, theme, _text.Get("customRepository"), LauncherDialog.Scroll(content),
             primaryButtonText: _text.Get("customRepositoryUse"),
@@ -86,14 +148,22 @@ public sealed partial class MainWindow
             bool local = IsLocal();
             address.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
             localControls.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
+            gamePath.Text = gameDir.Length > 0 ? gameDir : _text.Get("customRepositoryGamePathUnset");
             info.Text = _text.Get(local ? "customRepositoryHelp" : "customRepositoryAddressHelp");
             bool hasExecutable = local && IsCustomExecutable(path);
             arguments.IsEnabled = !busy && hasExecutable;
+            detect.IsEnabled = !busy && hasExecutable;
+            environmentBox.Text = string.Join("\r\n", environment
+                .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(pair => $"{pair.Key}={pair.Value}"));
+            environmentBox.Visibility = environment.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             dialog.IsPrimaryButtonEnabled = !busy && (local ? hasExecutable : address.Text.Trim().Length > 0);
         }
-        void ShowStatus(string key)
+        void ShowStatus(string key) => SetStatus(_text.Get(key), InfoBarSeverity.Warning);
+        void SetStatus(string message, InfoBarSeverity severity)
         {
-            status.Message = _text.Get(key);
+            status.Message = message;
+            status.Severity = severity;
             status.IsOpen = true;
         }
         void SetBusy(bool value)
@@ -101,6 +171,8 @@ public sealed partial class MainWindow
             busy = value;
             modes.IsEnabled = address.IsEnabled = browse.IsEnabled = chooseDirectory.IsEnabled = !value;
             candidates.IsEnabled = !value;
+            detect.IsEnabled = !value && IsCustomExecutable(path);
+            detectScript.IsEnabled = !value;
             dialog.IsSecondaryButtonEnabled = !value;
             Refresh();
         }
@@ -121,6 +193,32 @@ public sealed partial class MainWindow
                 return;
             path = file.Text = executables[candidates.SelectedIndex];
             status.IsOpen = false;
+            Refresh();
+        };
+
+        detectScript.Click += async (_, _) =>
+        {
+            if (busy)
+                return;
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add(".cmd");
+            picker.FileTypeFilter.Add(".bat");
+            var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+            var script = await picker.PickSingleFileAsync();
+            if (script is null)
+                return;
+            if (!LauncherLocalRepository.TryReadBatchScript(script.Path, LauncherRuntime.GameExePath(),
+                    out var scriptExecutable, out var scriptArguments, out var scriptEnvironment, out var scriptError))
+            {
+                SetStatus(string.Format(_text.Get("customRepositoryDetectScriptFailed"), scriptError), InfoBarSeverity.Warning);
+                return;
+            }
+            path = file.Text = scriptExecutable;
+            arguments.Text = string.Join("\r\n", scriptArguments);
+            environment = scriptEnvironment;
+            SetStatus(string.Format(_text.Get("customRepositoryDetectScriptDoneFormat"),
+                Path.GetFileName(script.Path), environment.Count), InfoBarSeverity.Success);
             Refresh();
         };
 
@@ -236,6 +334,7 @@ public sealed partial class MainWindow
             {
                 ui.CustomRepositoryExecutable = path;
                 ui.CustomRepositoryArguments = LauncherLocalRepository.ParseArguments(arguments.Text);
+                ui.CustomRepositoryEnvironment = new Dictionary<string, string>(environment, StringComparer.OrdinalIgnoreCase);
                 RepositoryPickerPanel.AdoptSelection(CustomRepositoryId, string.Empty);
             }
             else if (result == ContentDialogResult.Primary && verifiedRepo is not null)
@@ -248,6 +347,7 @@ public sealed partial class MainWindow
             {
                 ui.CustomRepositoryExecutable = string.Empty;
                 ui.CustomRepositoryArguments = [];
+                ui.CustomRepositoryEnvironment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 if (ui.SelectedRepo == CustomRepositoryId)
                     RepositoryPickerPanel.ClearSelection();
             }
@@ -281,7 +381,8 @@ public sealed partial class MainWindow
         try
         {
             // No shell resolution, downloaded code, or port-specific settings for a local entry.
-            var process = Process.Start(LauncherLocalRepository.StartInfo(path, ui.CustomRepositoryArguments))
+            var process = Process.Start(LauncherLocalRepository.StartInfo(path, ui.CustomRepositoryArguments,
+                LauncherRuntime.Settings.GameDir, LauncherRuntime.GameExePath(), ui.CustomRepositoryEnvironment))
                 ?? throw new InvalidOperationException(_text.Get("launchFailedTitle"));
             _gameProcess = _watchedGameProcess = process;
             _forceStoppedByUser = false;

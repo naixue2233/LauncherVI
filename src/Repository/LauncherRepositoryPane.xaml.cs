@@ -97,8 +97,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
         var previousSaves = _showSaves;
         if (!first)
         {
-            var selected = previousSaves ? SavesSection : RepositoriesSection;
-            var hidden = previousSaves ? RepositoriesSection : SavesSection;
+            FrameworkElement selected = previousSaves ? SavesSection : RepositoriesSection;
+            FrameworkElement hidden = previousSaves ? RepositoriesSection : SavesSection;
             selected.Visibility = Visibility.Visible;
             selected.Opacity = 1;
             hidden.Visibility = Visibility.Collapsed;
@@ -110,16 +110,26 @@ public sealed partial class LauncherRepositoryPane : UserControl
         {
             // 首次进来时另一段还停在 XAML 的默认可见状态，必须先收起来，否则会叠在要显示的那一段上
             // （「仓库」分类改由 RepositoryManagePane 承载之后，这个控件第一次被调永远只显示存档段）。
-            var other = showSaves ? RepositoriesSection : SavesSection;
+            FrameworkElement other = showSaves ? SavesSection : RepositoriesSection;
             other.Visibility = Visibility.Collapsed;
             other.Opacity = 1;
         }
-        var incoming = showSaves ? SavesSection : RepositoriesSection;
+        FrameworkElement incoming = showSaves ? SavesSection : RepositoriesSection;
         var incomingMotion = showSaves ? SavesHeaderMotion : RepositoryHeaderMotion;
-        var outgoing = first ? null : previousSaves ? SavesSection : RepositoriesSection;
+        FrameworkElement? outgoing = first ? null : previousSaves ? SavesSection : RepositoriesSection;
         var outgoingMotion = previousSaves ? SavesHeaderMotion : RepositoryHeaderMotion;
         _showSaves = showSaves;
         _hasSelectedSection = true;
+        if (showSaves)
+        {
+            // The save scan is synchronous; defer it until the section transition has
+            // rendered so opening 存档 never shows stale "未找到存档目录" cards.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_showSaves)
+                    RefreshSaves();
+            });
+        }
         PaneScroller.ChangeView(null, 0, null, true);
         incoming.IsHitTestVisible = true;
         if (outgoing is not null)
@@ -202,6 +212,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
         SavesImportButton.Content = Get("savesImportAction");
         SavesExportButton.Content = Get("savesExportAction");
         SavesRestoreButton.Content = Get("savesRestoreAction");
+        SaveRevealActionButton.Content = Get("savesRevealAction");
+        SaveSetActiveActionButton.Content = Get("savesSetActiveAction");
+        SaveDeleteActionButton.Content = Get("savesDeleteAction");
         SavesActionNoticeText.Text = string.Empty;
 
         foreach (var row in _rows)
@@ -246,6 +259,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
         DemoBannerIcon.Foreground = onAccentSoft;
         foreach (var button in new[]
                  {
+                     SaveRevealActionButton, SaveSetActiveActionButton, SaveDeleteActionButton,
                      SavesBrowseButton, SavesBackupButton, SavesRefreshButton,
                      SavesImportButton, SavesExportButton, SavesRestoreButton,
                  })
@@ -304,7 +318,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
         SetFocusBrushes(DemoCancelButton, accent, accentSoft);
     }
 
-    internal Control[] FocusStops() => _showSaves ? [SavesBrowseButton, SavesBackupButton, SavesRefreshButton]
+    internal Control[] FocusStops() => _showSaves
+        ? [.. _saveRowStops, SaveRevealActionButton, SaveSetActiveActionButton, SaveDeleteActionButton,
+           SavesBrowseButton, SavesBackupButton, SavesRestoreButton, SavesImportButton, SavesExportButton, SavesRefreshButton]
         : _focusStops.Where(control => control.IsEnabled && control.Visibility == Visibility.Visible && control.IsTabStop).ToArray();
 
     /// <summary>Re-resolve icons and rebuild the list without reopening the page.</summary>
@@ -396,6 +412,8 @@ public sealed partial class LauncherRepositoryPane : UserControl
         _focusStops.Add(row.VersionBox);
         _focusStops.Add(row.BuildBox);
         _focusStops.Add(row.InstallButton);
+        // 仓库行是代码 new 的（卡片 6、图标框 5、品牌标签 3），建完按当前窗口风格落一次圆角。
+        LauncherCornerStyle.Sweep(row.Card);
         return row;
     }
 
@@ -423,7 +441,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
                 bool installed = LauncherInstalledBuilds.Find(repository.Repo, version.Name, build.Id) is not null;
                 var item = new ComboBoxItem
                 {
-                    Content = $"{build.Label(TitleLocale)} · {VendorsOf(build)} · {(installed ? Get("repositoryVersionInstalled") : Get("repositoryVersionAvailable"))}",
+                    // 「构建时间 · 描述」：时间取版本级的 builtAt（UTC），换成本地时区显示。
+                    // 构建级没有独立时间戳，所以同一版本下多个构建会显示同一个时间，这是数据本身如此。
+                    Content = $"{BuiltAtText(version.BuiltAt)} · {build.Label(TitleLocale)} · {VendorsOf(build)} · {(installed ? Get("repositoryVersionInstalled") : Get("repositoryVersionAvailable"))}",
                     Tag = build,
                     FontSize = 11,
                     Foreground = installed ? _installedBrush : _availableBrush,
@@ -454,14 +474,30 @@ public sealed partial class LauncherRepositoryPane : UserControl
     private static string VendorsOf(RepositoryBuild build) =>
         build.Vendors.Count == 0 ? "NVIDIA / AMD" : string.Join(" + ", build.Vendors);
 
+    /// <summary>
+    /// 目录里的 <c>builtAt</c> 是 UTC ISO 串（例如 2026-12-04T04:08:18Z），
+    /// 显示成本地时区的「2026.12.04 12:08」—— 直接截字符串会让用户看到 UTC 时间，
+    /// 和他本机对不上。解析失败就原样不显示，不要显示一个错的时间。
+    /// </summary>
+    private static string BuiltAtText(string builtAt)
+    {
+        if (string.IsNullOrWhiteSpace(builtAt))
+            return string.Empty;
+        if (!DateTimeOffset.TryParse(builtAt, CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed))
+            return string.Empty;
+        return parsed.ToLocalTime().ToString("yyyy.MM.dd HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    // 双标签：一个仓库可能同时适配 N 卡和 A 卡，按 Categories 全列出来。
     private static IReadOnlyList<string> BrandsOf(RepositoryRecord repository) =>
-        repository.Category switch
+        repository.Categories.Select(category => category switch
         {
-            "Nvidia" => ["nvidia"],
-            "AMD" => ["amd"],
-            "Intel" => ["intel"],
-            _ => [],
-        };
+            "Nvidia" => "nvidia",
+            "AMD" => "amd",
+            "Intel" => "intel",
+            _ => null,
+        }).OfType<string>().ToList();
 
     private string TitleLocale => _language switch
     {
@@ -701,8 +737,9 @@ public sealed partial class LauncherRepositoryPane : UserControl
     internal void RefreshSaves()
     {
         SavesSlotsPanel.Children.Clear();
+        _saveRowStops.Clear();
         var settings = LauncherRuntime.Settings;
-        var roots = LauncherSaves.DiscoverRoots();
+        var roots = LauncherSaves.DiscoverRoots(settings);
         var slots = new List<(SaveRoot Root, SaveSlot Slot)>();
         string activeSavesDir = LauncherSaves.CanonicalPath(SavesDirNow());
         var activeRoot = roots.FirstOrDefault(r =>
@@ -735,50 +772,81 @@ public sealed partial class LauncherRepositoryPane : UserControl
             }
         }
 
-        SavesEmptyCard.Visibility = slots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        SavesEmptyTitle.Text = roots.Count == 0 ? Get("savesUnavailableTitle") : Get("savesEmptyTitle");
-        SavesEmptyBody.Text = roots.Count == 0 ? Get("savesUnavailableBody") : Get("savesEmptyBody");
+        bool hasRoots = roots.Count > 0;
+        SavesStatusCard.Visibility = hasRoots ? Visibility.Collapsed : Visibility.Visible;
+        SavesEmptyCard.Visibility = hasRoots && slots.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        SavesEmptyTitle.Text = Get("savesEmptyTitle");
+        SavesEmptyBody.Text = Get("savesEmptyBody");
+        ClearSaveSelection();
 
         foreach (var (root, slot) in slots.Take(30))
         {
-            var card = new Border
-            {
-                Padding = new Thickness(13, 11, 13, 11),
-                BorderThickness = new Thickness(1),
-                BorderBrush = _lineBrush,
-                Background = _cardBrush,
-                CornerRadius = new CornerRadius(7),
-            };
-            var grid = new Grid { ColumnSpacing = 10 };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var stack = new StackPanel { Spacing = 3 };
             string displayTitle = slot.CleanTitle.Length > 0 ? slot.CleanTitle : slot.Id;
-            var titleRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 6,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            titleRow.Children.Add(new TextBlock
-            {
-                Text = displayTitle,
-                FontSize = 12,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = _textBrush,
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
             string? slotBadge = slot.IsAutosave
                 ? Get("savesSlotAutosaveBadge")
                 : slot.SlotNumber is { } slotNum
                     ? string.Format(CultureInfo.CurrentCulture, Get("savesSlotManualBadgeFormat"), slotNum)
                     : null;
+            string metaText = slot.IsAutosave
+                ? $"{root.Label} · {Get("savesSlotAutosaveHint")} · {slot.ModifiedLabel} · {slot.SizeLabel}"
+                : $"{root.Label} · {slot.ModifiedLabel} · {slot.SizeLabel}";
+            bool isActive = string.Equals(ActiveSlotForCurrentRepo(), slot.Id, StringComparison.OrdinalIgnoreCase);
+
+            var card = new Button
+            {
+                Padding = new Thickness(12, 10, 12, 10),
+                BorderThickness = new Thickness(1),
+                BorderBrush = _lineBrush,
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(10),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Center,
+            };
+            var grid = new Grid { ColumnSpacing = 12 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var thumbnail = new Border
+            {
+                Width = 48,
+                Height = 48,
+                CornerRadius = new CornerRadius(10),
+                Background = _accentSoftBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new FontIcon
+                {
+                    Glyph = "\uE8D5",
+                    FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets"),
+                    FontSize = 19,
+                    Foreground = _onAccentSoftBrush,
+                },
+            };
+            Grid.SetColumn(thumbnail, 0);
+            grid.Children.Add(thumbnail);
+
+            var stack = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            var titleRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 7,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = displayTitle,
+                FontSize = 14,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = _textBrush,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
             if (slotBadge is not null)
             {
                 titleRow.Children.Add(new Border
                 {
-                    CornerRadius = new CornerRadius(4),
+                    CornerRadius = new CornerRadius(5),
                     Padding = new Thickness(6, 1, 6, 1),
                     BorderThickness = new Thickness(1),
                     BorderBrush = _lineBrush,
@@ -794,9 +862,6 @@ public sealed partial class LauncherRepositoryPane : UserControl
                 });
             }
             stack.Children.Add(titleRow);
-            string metaText = slot.IsAutosave
-                ? $"{root.Label} · {Get("savesSlotAutosaveHint")} · {slot.ModifiedLabel} · {slot.SizeLabel}"
-                : $"{root.Label} · {slot.ModifiedLabel} · {slot.SizeLabel}";
             stack.Children.Add(new TextBlock
             {
                 Text = metaText,
@@ -804,66 +869,53 @@ public sealed partial class LauncherRepositoryPane : UserControl
                 Foreground = _mutedBrush,
                 TextWrapping = TextWrapping.Wrap,
             });
+            Grid.SetColumn(stack, 1);
             grid.Children.Add(stack);
 
-            var open = new Button
-            {
-                Content = Get("savesRevealAction"),
-                MinHeight = 30,
-                Padding = new Thickness(10, 3, 10, 3),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(5),
-                Background = _accentSoftBrush,
-                Foreground = _onAccentSoftBrush,
-            };
-            string dir = slot.Dir;
-            open.Click += (_, _) => LauncherPaths.RevealInExplorer(dir);
-
-            var actions = new StackPanel
+            var tail = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 6,
+                Spacing = 8,
                 VerticalAlignment = VerticalAlignment.Center,
             };
-            bool isActive = string.Equals(ActiveSlotForCurrentRepo(), slot.Id, StringComparison.OrdinalIgnoreCase);
-            var mark = new Button
+            if (isActive)
             {
-                Content = Get(isActive ? "savesActiveAction" : "savesSetActiveAction"),
-                MinHeight = 30,
-                Padding = new Thickness(10, 3, 10, 3),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(5),
-                Background = _accentSoftBrush,
-                Foreground = _onAccentSoftBrush,
-                IsEnabled = !isActive,
-            };
-            string accessibleLabel = slotBadge is not null
-                ? $"{displayTitle} · {slotBadge}"
-                : displayTitle;
-            string rootSavesDir = root.SavesDir;
-            string slotId = slot.Id;
-            mark.Click += (_, _) => MarkActiveSlot(rootSavesDir, slotId);
-            AutomationProperties.SetName(mark, $"{Get("savesSetActiveAction")} · {accessibleLabel}");
-
-            var remove = new Button
+                tail.Children.Add(new TextBlock
+                {
+                    Text = Get("savesActiveAction"),
+                    FontSize = 11,
+                    Foreground = _accentBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+            tail.Children.Add(new FontIcon
             {
-                Content = Get("savesDeleteAction"),
-                MinHeight = 30,
-                Padding = new Thickness(10, 3, 10, 3),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(5),
-                Background = _lineBrush,
+                Glyph = "\uE76C",
+                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe MDL2 Assets"),
+                FontSize = 11,
                 Foreground = _mutedBrush,
-            };
-            remove.Click += (_, _) => _ = DeleteSlotAsync(rootSavesDir, slotId);
-            AutomationProperties.SetName(remove, $"{Get("savesDeleteAction")} · {accessibleLabel}");
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            Grid.SetColumn(tail, 2);
+            grid.Children.Add(tail);
 
-            actions.Children.Add(open);
-            actions.Children.Add(mark);
-            actions.Children.Add(remove);
-            Grid.SetColumn(actions, 1);
-            grid.Children.Add(actions);
-            card.Child = grid;
+            card.Content = grid;
+            card.Click += (_, _) => SelectSave(root.SavesDir, slot.Id, slot.Dir, displayTitle, card);
+            card.PointerEntered += (_, _) =>
+            {
+                if (!ReferenceEquals(_selectedSaveCard, card))
+                    card.Background = _accentSoftBrush;
+            };
+            card.PointerExited += (_, _) =>
+            {
+                if (!ReferenceEquals(_selectedSaveCard, card))
+                    card.Background = _cardBrush;
+            };
+            AutomationProperties.SetName(card, $"{displayTitle} · {metaText}");
+            AutomationProperties.SetAutomationId(card, $"SaveSlot_{slot.Id}");
+            // 存档卡片是代码 new 的：建完按当前窗口风格落一次圆角（Win10 档直角）。
+            LauncherCornerStyle.Sweep(card);
+            _saveRowStops.Add(card);
             SavesSlotsPanel.Children.Add(card);
         }
     }
@@ -1084,7 +1136,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
             _iconFallback = new FontIcon
             {
                 Glyph = RepositoryGlyph,
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
                 FontSize = 12,
             };
             _iconFrame = new Border
@@ -1202,7 +1254,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
             InstallIcon = new FontIcon
             {
                 Glyph = "\uE896",
-                FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+                FontFamily = new FontFamily("Segoe MDL2 Assets"),
                 FontSize = 14
             };
             InstallButton.Content = InstallIcon;
@@ -1211,7 +1263,7 @@ public sealed partial class LauncherRepositoryPane : UserControl
 
         }
 
-        /// <summary>没有项目图标时用的仓库字形（Segoe Fluent Icons 的“库”）。</summary>
+        /// <summary>没有项目图标时用的仓库字形（Segoe MDL2 Assets 的“库”）。</summary>
         private const string RepositoryGlyph = "\uE8B7";
 
         public string Name { get; }

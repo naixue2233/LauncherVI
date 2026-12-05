@@ -98,6 +98,10 @@ internal static class LauncherRuntime
             var settings = LauncherSettingsStore.Current;
             LauncherLog.Write("runtime",
                 $"设置已载入：已安装 {settings.Installed.Count} 个端口，游戏目录 {(settings.GameDir.Length > 0 ? settings.GameDir : "未设置")}");
+            // 两个存储位置都只从游戏目录推出来：没选游戏目录时是「未定」，不是某个数据目录下的
+            // 默认路径（以前会回落到 %LOCALAPPDATA%\LauncherVI\ports / cache）。
+            LauncherLog.Write("runtime",
+                $"存储位置：仓库 {Describe(settings.EffectivePortsDir)}；着色器 {Describe(settings.EffectiveShaderDir)}");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -136,4 +140,30 @@ internal static class LauncherRuntime
 
     /// <summary>True when a game directory is set and still contains the title.</summary>
     internal static bool GameReady() => GameExePath().Length > 0;
+
+    /// <summary>
+    /// 选过游戏目录了吗（只判「有没有选」，不判目录里有没有游戏程序）。
+    /// 设置页「着色器位置 / 仓库位置」的禁用态、主界面启动按钮的三态都只读这一个判断，
+    /// 别在各处自己拼 <c>string.IsNullOrWhiteSpace(settings.GameDir)</c>。
+    /// </summary>
+    internal static bool HasGameDirectory => Settings.HasGameDirectory;
+
+    /// <summary>
+    /// 选定游戏目录（设置页与主界面「选择游戏目录」共用）：
+    /// 写进设置 → 没设过的仓库/着色器位置回填成游戏目录下的默认位置 → 落盘 → 记一行日志。
+    /// 没选目录时两个位置都没有默认值，不回落到数据目录，所以日志里是「未定」而不是某个盘符。
+    /// </summary>
+    internal static void SelectGameDirectory(string? gameDir)
+    {
+        Settings.SetGameDirectory(gameDir);
+        Save();
+        var settings = Settings;
+        LauncherLog.Write("settings",
+            $"游戏目录：{(settings.HasGameDirectory ? settings.GameDir : "未选定")}"
+            + $"；仓库位置：{Describe(settings.EffectivePortsDir)}"
+            + $"；着色器位置：{Describe(settings.EffectiveShaderDir)}");
+    }
+
+    /// <summary>日志/界面上代替空串的说法：还没有路径，是因为还没选游戏目录。</summary>
+    internal static string Describe(string path) => path.Length > 0 ? path : "未定（尚未选择游戏目录）";
 }

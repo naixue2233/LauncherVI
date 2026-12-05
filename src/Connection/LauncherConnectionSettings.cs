@@ -16,8 +16,11 @@ internal sealed record LauncherConnectionSettings(
     // The saved manual preference only. Automatic routing resolves its own effective route at runtime
     // and never rewrites this value, so turning automatic mode off restores the user's last manual pick.
     LauncherConnectionSource ManualSource = LauncherConnectionSource.GitHub,
-    bool AutomaticSource = false,
-    LauncherProxyMode ProxyMode = LauncherProxyMode.Disabled,
+    // 默认自动选择最佳路线：新手不必理解"源"，能连通的那个就是对的；
+    // 关掉自动后又回到 ManualSource 这个用户手动值。
+    bool AutomaticSource = true,
+    // 默认系统代理：Windows 里配好的代理自动生效，不会出现"我明明配了代理却还是直连"。
+    LauncherProxyMode ProxyMode = LauncherProxyMode.System,
     LauncherProxyProtocol ProxyProtocol = LauncherProxyProtocol.Http,
     string ProxyHost = "127.0.0.1",
     int ProxyPort = 7890,

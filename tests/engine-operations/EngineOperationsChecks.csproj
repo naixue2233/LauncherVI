@@ -11,5 +11,7 @@
     <Compile Include="EngineTestStubs.cs" />
     <Compile Include="../../src/Engine/LauncherPaths.cs" Link="LauncherPaths.cs" />
     <Compile Include="../../src/Engine/LauncherArchive.cs" Link="LauncherArchive.cs" />
+    <Compile Include="../../src/Engine/LauncherNet.cs" Link="LauncherNet.cs" />
+    <Compile Include="../../src/Engine/LauncherSaves.cs" Link="LauncherSaves.cs" />
   </ItemGroup>
 </Project>

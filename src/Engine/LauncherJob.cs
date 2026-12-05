@@ -1,63 +1,8 @@
 using System.Collections.Concurrent;
-using System.IO;
-using System.Text;
 
 namespace LauncherVI.Engine;
 
-/// <summary>
-/// Rolling file log. One file, capped, written under a lock so a job thread and
-/// the UI thread cannot interleave half lines.
-/// </summary>
-internal static class LauncherLog
-{
-    private const long MaxBytes = 2 * 1024 * 1024;
-    private static readonly object Gate = new();
-    private static bool _unavailable;
-
-    internal static void Write(string area, string message)
-    {
-        if (_unavailable)
-            return;
-        string line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{area}] {message}{Environment.NewLine}";
-        lock (Gate)
-        {
-            try
-            {
-                Directory.CreateDirectory(LauncherPaths.LogDir);
-                var info = new FileInfo(LauncherPaths.LogFile);
-                if (info.Exists && info.Length > MaxBytes)
-                {
-                    string backup = LauncherPaths.LogFile + ".1";
-                    File.Move(LauncherPaths.LogFile, backup, overwrite: true);
-                }
-                File.AppendAllText(LauncherPaths.LogFile, line, new UTF8Encoding(false));
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-                // Logging must never take the launcher down.
-                _unavailable = true;
-            }
-        }
-    }
-
-    internal static void Write(string area, Exception error) => Write(area, error.ToString());
-
-    internal static string Tail(int lines = 200)
-    {
-        try
-        {
-            if (!File.Exists(LauncherPaths.LogFile))
-                return string.Empty;
-            var all = File.ReadAllLines(LauncherPaths.LogFile);
-            int start = Math.Max(0, all.Length - Math.Max(1, lines));
-            return string.Join(Environment.NewLine, all[start..]);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return string.Empty;
-        }
-    }
-}
+// 日志写盘与读取在 LauncherLog.cs（会话滚动 + 7 天清理 + 限量尾部读取）。
 
 internal enum LauncherJobState
 {

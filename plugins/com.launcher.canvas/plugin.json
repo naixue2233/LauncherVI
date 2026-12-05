@@ -1,0 +1,10 @@
+{
+  "id": "launcher.canvas",
+  "name": "自由画布",
+  "version": "1.0.0",
+  "author": "LauncherV",
+  "description": "主页的可拖拽组件系统：长按组件进入编辑，可移动、缩放、调透明度、增删，布局自动保存。内置进度、事件、档案、硬件监控、时钟、便签六种组件，也承载其他插件贡献的组件。",
+  "contractVersion": 1,
+  "entryAssembly": "LauncherV.Canvas.dll",
+  "entryType": "LauncherV.Canvas.CanvasPlugin"
+}

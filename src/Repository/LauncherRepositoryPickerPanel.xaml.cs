@@ -106,6 +106,10 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     public LauncherRepositoryPickerPanel()
     {
         InitializeComponent();
+        // 面板贴在窗口右下方，MaxHeight 写死 468 时，小窗口会把整张表撑破：
+        // 列表下半截既看不见也滚不到（用户实测"只能显示四个半"）。
+        // 这里按当前窗口高度算一次上限，剩下的交给列表行 * 内部滚动。
+        SizeChanged += (_, _) => FitSheetToWindow();
         SearchBox.TextChanged += SearchBox_TextChanged;
         SearchBox.KeyDown += SearchBox_KeyDown;
         AddHandler(KeyDownEvent, new KeyEventHandler(Panel_KeyDown), true);
@@ -115,7 +119,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
     private CornerRadius SheetCorner => RoundedCorners ? new CornerRadius(10) : new CornerRadius(0);
     private CornerRadius FieldCorner => RoundedCorners ? new CornerRadius(7) : new CornerRadius(0);
-    private CornerRadius RowCorner => RoundedCorners ? new CornerRadius(6) : new CornerRadius(0);
+    /// <summary>行容器的设计圆角；实际落值统一走 <see cref="LauncherCornerStyle"/>。</summary>
+    private const double RowDesignCornerRadius = 6;
     private CornerRadius ChipCorner => RoundedCorners ? new CornerRadius(4) : new CornerRadius(0);
     private CornerRadius FrameCorner => RoundedCorners ? new CornerRadius(6) : new CornerRadius(0);
 
@@ -217,7 +222,29 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             AnimateSheet(opening: true, _generation);
 
         // 刚撕掉 Collapsed 的元素还没参与布局，立刻 Focus 会被丢掉（焦点会留在外壳按钮上）。
-        DeferFocus(SearchToggle, FocusState.Programmatic);
+        // 打开后焦点直接落在第一个仓库上：键盘用户按回车就能选，不用先 Tab 过搜索按钮；
+        // 列表为空时才退回搜索按钮，保证焦点不落空（否则方向键/回车全打在外壳上）。
+        if (_items.Count > 0)
+            FocusList();
+        else
+            DeferFocus(SearchToggle, FocusState.Programmatic);
+
+        // 打开后报一次滚动状态：报告「滚不动」时先看这一行。
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+            () => LogListScrollState("面板打开"));
+    }
+
+    /// <summary>
+    /// 用户发起的关闭：仓库页的 Esc / 返回按钮 / 点遮罩，以及外壳在焦点漏出面板时兜的 Esc。
+    /// 先出声再收面板。已经在关闭中就整段退出 —— Dismiss() 自己虽然也拒绝重复关闭，
+    /// 但音效必须在它前面挡一下，否则连按 Esc 第二下仍会先响一声。
+    /// </summary>
+    internal void RequestBack()
+    {
+        if (Visibility != Visibility.Visible || _closing)
+            return;
+        SoundRequested?.Invoke(this, "back");
+        Dismiss();
     }
 
     internal void Dismiss()
@@ -518,13 +545,15 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (loaded && _text is not null)
             Rebuild();
     }
-    private static IEnumerable<string> BrandTagsOf(RepositoryRecord repository) => repository.Category switch
-    {
-        "Nvidia" => [LauncherRepositoryBrands.Nvidia],
-        "AMD" => [LauncherRepositoryBrands.Amd],
-        "Intel" => [LauncherRepositoryBrands.Intel],
-        _ => [],
-    };
+    // 双标签：一个仓库可能同时适配 N 卡和 A 卡，按 Categories 全列出来。
+    private static IEnumerable<string> BrandTagsOf(RepositoryRecord repository) =>
+        repository.Categories.Select(category => category switch
+        {
+            "Nvidia" => LauncherRepositoryBrands.Nvidia,
+            "AMD" => LauncherRepositoryBrands.Amd,
+            "Intel" => LauncherRepositoryBrands.Intel,
+            _ => null,
+        }).OfType<string>();
 
     private static bool HasInstalledVersion(RepositoryRecord repository) =>
         repository.Versions.Any(version => LauncherInstalledBuilds.IsVersionInstalled(repository.Repo, version.Name));
@@ -611,7 +640,9 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         Rebuild();
         FocusList();
         AnimateLevel(forward);
-        SoundRequested?.Invoke(this, forward ? "select" : "back");
+        // 换层：进版本列表是「按下」（selected），退回来是「返回」（back）。
+        // select 留给同层移动选中项（品牌筛选那种），别在换层时混着发两声。
+        SoundRequested?.Invoke(this, forward ? "selected" : "back");
     }
 
     /// <summary>面包屑只在构建日期页出现。</summary>
@@ -836,6 +867,18 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
                 if (inList)
                     args.Handled = true;
                 return;
+            // 列表一屏放不下十来个仓库，却没有翻页键：PageUp/PageDown/Home/End 以前完全没接，
+            // 一百多个仓库只能一格一格按方向键挪。这里按"一屏"移动选中项并滚到可见。
+            case Windows.System.VirtualKey.PageUp:
+            case Windows.System.VirtualKey.PageDown:
+            case Windows.System.VirtualKey.Home:
+            case Windows.System.VirtualKey.End:
+                if (inList)
+                {
+                    args.Handled = true;
+                    MoveSelectionByKey(args.Key);
+                }
+                return;
             case Windows.System.VirtualKey.Escape:
                 args.Handled = true;
                 // 搜索开着时 Esc 先收回搜索，再按一次才关面板。
@@ -893,10 +936,11 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     {
         if (_level == Level.Versions)
         {
+            // 退出日期页：SwitchLevel 已经发过 "back"，这里不再补一声。
             ExitVersions();
             return;
         }
-        Dismiss();
+        RequestBack();
     }
 
     /// <summary>Enter / Space / 单击都走这里：仓库页往下钻，构建日期页提交选择。</summary>
@@ -950,6 +994,99 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     }
 
     /// <summary>
+    /// PageUp / PageDown / Home / End：按「一屏能放几行」移动选中项，并把它滚进可见区。
+    /// 之前这几个键完全没人接，一百多个仓库只能一格一格按方向键。
+    /// </summary>
+    private void MoveSelectionByKey(Windows.System.VirtualKey key)
+    {
+        if (_items.Count == 0)
+            return;
+
+        int current = Math.Max(0, List.SelectedIndex);
+        int page = Math.Clamp(VisibleRowCount(), 3, 30);
+        int target = key switch
+        {
+            Windows.System.VirtualKey.Home => 0,
+            Windows.System.VirtualKey.End => _items.Count - 1,
+            Windows.System.VirtualKey.PageUp => current - page,
+            _ => current + page,
+        };
+        target = Math.Clamp(target, 0, _items.Count - 1);
+        if (target == current && key is Windows.System.VirtualKey.PageUp or Windows.System.VirtualKey.PageDown)
+            return;
+
+        List.SelectedIndex = target;
+        if (List.ContainerFromIndex(target) is not null)
+            List.ScrollIntoView(_items[target], ScrollIntoViewAlignment.Leading);
+        DeferFocus(List, FocusState.Keyboard);
+    }
+
+    /// <summary>
+    /// 面板高度跟着窗口走：窗口矮的时候底边距收紧、面板上限压到可用高度，
+    /// 让列表自己变成"内部可滚动"而不是被窗口裁掉。
+    /// </summary>
+    private void FitSheetToWindow()
+    {
+        double height = ActualHeight;
+        if (height <= 0)
+            return;
+
+        // 底部原来固定留 88（给启动按钮让位）；窗口不够高时按比例缩，最少留 12。
+        double bottomGap = Math.Clamp(height * 0.18, 12, 88);
+        double maxHeight = Math.Max(180, height - bottomGap - 12);
+        Sheet.MaxHeight = maxHeight;
+        Sheet.Margin = new Thickness(0, 12, 22, bottomGap);
+    }
+
+    /// <summary>
+    /// 把列表的滚动状态写一行日志：条目数、可视高度、可滚动高度、滚动模式。
+    /// 「滚不动」这种报告，光看界面判断不了是没内容可滚、还是模式被禁用、还是事件没进来。
+    /// </summary>
+    private void LogListScrollState(string reason)
+    {
+        try
+        {
+            var scroller = FindScroller(List);
+            Engine.LauncherLog.Write("repository",
+                $"列表滚动（{reason}）：条目={_items.Count} 列表高={List.ActualHeight:0} " +
+                $"视口={scroller?.ViewportHeight:0} 可滚={scroller?.ScrollableHeight:0} " +
+                $"模式={scroller?.VerticalScrollMode} 偏移={scroller?.VerticalOffset:0}");
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+        {
+        }
+    }
+
+    private static ScrollViewer? FindScroller(DependencyObject root)
+    {
+        if (root is ScrollViewer direct)
+            return direct;
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            if (FindScroller(VisualTreeHelper.GetChild(root, i)) is { } found)
+                return found;
+        }
+        return null;
+    }
+
+    /// <summary>一屏能放几行：拿实际可视高度除以一行的高度，算不出来就按 8 行。</summary>
+    private int VisibleRowCount()
+    {
+        try
+        {
+            double viewport = List.ActualHeight > 0 ? List.ActualHeight : 322;
+            if (List.ContainerFromIndex(0) is FrameworkElement first && first.ActualHeight > 1)
+                return (int)Math.Floor(viewport / first.ActualHeight);
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+        {
+            // 容器还没生成，用默认值。
+        }
+        return 8;
+    }
+
+    /// <summary>
     /// 面板刚显示或刚换层时，目标控件往往还没进入这一轮布局，立刻 Focus 会被丢掉
     /// （焦点于是掉回外壳，键盘链路就断了）。排到布局之后再接管，失败重试一次。
     /// </summary>
@@ -978,7 +1115,11 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         if (args.InRecycleQueue)
             return;
 
-        args.ItemContainer.CornerRadius = RowCorner;
+        // 列表容器是 ListView 动态生成的，主树遍历抓不到它，所以在这里按「设计原值 + 当前档位」落值：
+        // 选中/聚焦时的高亮走 ContentPresenter 的 TemplateBinding，写在容器上就够。
+        // 直接赋 RowCorner 会把 Win10 的 0 当成设计值记下来，切回 Win11 就再也回不去圆角。
+        LauncherCornerStyle.Apply(args.ItemContainer, Control.CornerRadiusProperty,
+            new CornerRadius(RowDesignCornerRadius));
         if (args.Item is LauncherRepositoryPickerItem item)
         {
             AutomationProperties.SetAutomationId(args.ItemContainer, item.AutomationId);
@@ -1108,7 +1249,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
     private void Scrim_Tapped(object sender, TappedRoutedEventArgs args)
     {
         args.Handled = true;
-        Dismiss();
+        // 点遮罩 = 退出面板，和 Esc 同一个手势，同样出声。
+        RequestBack();
     }
 
     // ---------------------------------------------------------------- 打开 / 关闭动画

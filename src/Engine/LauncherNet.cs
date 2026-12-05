@@ -88,7 +88,8 @@ internal static class LauncherNet
     /// Writes to <c>.part</c> first so an interrupted download never looks complete.
     /// </summary>
     internal static async Task<DownloadResult> DownloadAsync(string url, string destination, long maxBytes,
-        IProgress<(long Received, long Total)>? progress, CancellationToken cancellation, string? expectedSha256 = null)
+        IProgress<(long Received, long Total)>? progress, CancellationToken cancellation,
+        string? expectedSha256 = null, TimeSpan? idleTimeout = null)
     {
         LauncherPaths.EnsureDir(Path.GetDirectoryName(destination) ?? LauncherPaths.DownloadDir);
         string part = destination + ".part";
@@ -107,57 +108,98 @@ internal static class LauncherNet
         if (start > 0)
             request.Headers.Range = new RangeHeaderValue(start, null);
 
-        using var response = await SendAsync(request, cancellation, TimeSpan.FromMinutes(5)).ConfigureAwait(false);
-        if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.PartialContent))
-            throw new HttpRequestException($"下载失败 HTTP {(int)response.StatusCode}", null, response.StatusCode);
-
-        bool resuming = response.StatusCode == HttpStatusCode.PartialContent && start > 0;
-        long total = response.Content.Headers.ContentLength is long length
-            ? length + (resuming ? start : 0)
-            : 0;
-        if (total > maxBytes && maxBytes > 0)
-            throw new InvalidDataException($"发布包体积 {LauncherPaths.FormatBytes(total)} 超过上限 {LauncherPaths.FormatBytes(maxBytes)}");
-
-        long received = resuming ? start : 0;
-        long reported = -1;
-        await using (var target = new FileStream(part, resuming ? FileMode.Append : FileMode.Create, FileAccess.Write,
-                         FileShare.None, 81920, useAsync: true))
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        try
         {
-            await using var source = await response.Content.ReadAsStreamAsync(cancellation).ConfigureAwait(false);
-            byte[] buffer = new byte[81920];
-            int read;
-            while ((read = await source.ReadAsync(buffer, cancellation).ConfigureAwait(false)) > 0)
-            {
-                received += read;
-                if (maxBytes > 0 && received > maxBytes)
-                    throw new InvalidDataException($"下载体积超过上限 {LauncherPaths.FormatBytes(maxBytes)}");
-                await target.WriteAsync(buffer.AsMemory(0, read), cancellation).ConfigureAwait(false);
+            return await DownloadResponseAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested && idleTimeout.HasValue)
+        {
+            throw new IOException("下载连接超时，可以从已保存的进度重试。");
+        }
 
-                // Report at most ~40 times a second; progress text is not worth a lock storm.
-                long percent = total > 0 ? received * 100 / total : 0;
-                if (total > 0 ? percent != reported : received - reported > 2 * 1024 * 1024)
+        async Task<DownloadResult> DownloadResponseAsync()
+        {
+            TimeSpan headerTimeout = idleTimeout ?? TimeSpan.FromMinutes(5);
+            using var rangeResponse = await SendAsync(request, cancellation, headerTimeout).ConfigureAwait(false);
+            bool rangeRejected = start > 0 && rangeResponse.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable;
+            if (rangeRejected && (maxBytes <= 0 || start <= maxBytes) && !string.IsNullOrWhiteSpace(expectedSha256)
+                && string.Equals(await Sha256Async(part, cancellation).ConfigureAwait(false),
+                    expectedSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                // A previous session may have finished receiving the file just before it was cancelled.
+                progress?.Report((start, start));
+                File.Move(part, destination, overwrite: true);
+                return new DownloadResult(destination, start);
+            }
+
+            using var freshRequest = rangeRejected ? new HttpRequestMessage(HttpMethod.Get, url) : null;
+            using var freshResponse = freshRequest is null ? null
+                : await SendAsync(freshRequest, cancellation, headerTimeout).ConfigureAwait(false);
+            var response = freshResponse ?? rangeResponse;
+            if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.PartialContent))
+                throw new HttpRequestException($"下载失败 HTTP {(int)response.StatusCode}", null, response.StatusCode);
+
+            long requestedOffset = rangeRejected ? 0 : start;
+            long total = response.Content.Headers.ContentLength ?? 0;
+            bool resuming = response.StatusCode == HttpStatusCode.PartialContent && requestedOffset > 0;
+            if (response.StatusCode == HttpStatusCode.PartialContent)
+            {
+                if (response.Content.Headers.ContentRange is not { From: { } offset, To: { } last, Length: { } size }
+                    || offset != requestedOffset || last != size - 1)
+                    throw new IOException("下载源返回的续传范围不正确。");
+                total = size;
+            }
+            if (total > maxBytes && maxBytes > 0)
+                throw new InvalidDataException($"发布包体积 {LauncherPaths.FormatBytes(total)} 超过上限 {LauncherPaths.FormatBytes(maxBytes)}");
+
+            long received = resuming ? start : 0;
+            long reported = -1;
+            await using (var target = new FileStream(part, resuming ? FileMode.Append : FileMode.Create, FileAccess.Write,
+                             FileShare.None, 81920, useAsync: true))
+            {
+                if (idleTimeout is { } wait)
+                    idle.CancelAfter(wait);
+                await using var source = await response.Content.ReadAsStreamAsync(idle.Token).ConfigureAwait(false);
+                byte[] buffer = new byte[81920];
+                int read;
+                while ((read = await source.ReadAsync(buffer, idle.Token).ConfigureAwait(false)) > 0)
                 {
-                    reported = total > 0 ? percent : received;
-                    progress?.Report((received, total));
+                    if (idleTimeout is { } nextWait)
+                        idle.CancelAfter(nextWait);
+                    received += read;
+                    if (maxBytes > 0 && received > maxBytes)
+                        throw new InvalidDataException($"下载体积超过上限 {LauncherPaths.FormatBytes(maxBytes)}");
+                    await target.WriteAsync(buffer.AsMemory(0, read), cancellation).ConfigureAwait(false);
+
+                    // Report at most ~40 times a second; progress text is not worth a lock storm.
+                    long percent = total > 0 ? received * 100 / total : 0;
+                    if (total > 0 ? percent != reported : received - reported > 2 * 1024 * 1024)
+                    {
+                        reported = total > 0 ? percent : received;
+                        progress?.Report((received, total));
+                    }
                 }
             }
-        }
 
-        progress?.Report((received, total));
-        File.Move(part, destination, overwrite: true);
+            progress?.Report((received, total));
+            if (total > 0 && received != total)
+                throw new IOException("下载未完成，已保留可续传的数据。");
 
-        if (!string.IsNullOrWhiteSpace(expectedSha256))
-        {
-            string actual = await Sha256Async(destination, cancellation).ConfigureAwait(false);
-            if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(expectedSha256))
             {
-                try { File.Delete(destination); }
-                catch (IOException) { }
-                throw new InvalidDataException("下载内容校验失败：SHA-256 不匹配");
+                string actual = await Sha256Async(part, cancellation).ConfigureAwait(false);
+                if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Delete(part); }
+                    catch (IOException) { }
+                    throw new InvalidDataException("下载内容校验失败：SHA-256 不匹配");
+                }
             }
-        }
 
-        return new DownloadResult(destination, received);
+            File.Move(part, destination, overwrite: true);
+            return new DownloadResult(destination, received);
+        }
     }
 
     internal static async Task<string> Sha256Async(string file, CancellationToken cancellation)

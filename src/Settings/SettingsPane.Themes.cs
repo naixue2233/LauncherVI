@@ -70,7 +70,6 @@ public sealed partial class SettingsPane
             To = 1,
             Duration = TimeSpan.FromMilliseconds(200),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(animation, ThemePackStatus);
         Storyboard.SetTargetProperty(animation, "Opacity");

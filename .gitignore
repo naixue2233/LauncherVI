@@ -16,6 +16,10 @@ server/.test-tmp/
 server/.runtime/
 .preview/
 **/.preview/
+.preview*/
+**/.preview*/
+.ssh-tmp/
+**/.ssh-tmp/
 
 # Local deployment settings, credentials and signed update output
 **/.env
@@ -50,3 +54,15 @@ themepack/
 **/*.token
 tools/secrets/
 
+
+# 插件构建产物不入库：由 plugins/*/src/*.csproj 构建，发布脚本负责拷贝。
+# 同时挡住 WinUI 副本——宿主只加载一次并共享，插件自带会导致两套 FrameworkElement。
+plugins/**/*.dll
+plugins/**/*.deps.json
+plugins/**/*.runtimeconfig.json
+plugins/**/*.pdb
+plugins/**/*.pri
+plugins/**/runtimes/
+plugins/**/Microsoft.Web.WebView2.*
+plugins/**/Microsoft.Windows.SDK.NET.dll
+plugins/**/WinRT.Runtime.dll

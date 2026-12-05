@@ -82,11 +82,8 @@ try
     {
         using (parent)
         {
-            if (parent.StartTime.ToUniversalTime().Ticks != parentTicks
-                || !StringComparer.OrdinalIgnoreCase.Equals(
-                    Path.GetFullPath(parent.MainModule?.FileName ?? string.Empty), parentExecutable)) return 64;
             using var exit = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-            await parent.WaitForExitAsync(exit.Token);
+            if (!await UpdateParentProcess.WaitForExitAsync(parent, parentTicks, parentExecutable, exit.Token)) return 64;
         }
     }
 

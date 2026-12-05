@@ -14,6 +14,8 @@
         <SolidColorBrush x:Key="PickerLineBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PickerTextBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PickerMutedBrush" Color="Transparent" />
+    <!-- 有更新用黄色：绿色容易被当成"正常/已就绪"，黄色才是"要注意"。 -->
+    <SolidColorBrush x:Key="PickerUpdateBrush" Color="#FFE0A32E" />
         <SolidColorBrush x:Key="PickerAccentBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PickerAccentSoftBrush" Color="Transparent" />
         <SolidColorBrush x:Key="PickerFocusBrush" Color="Transparent" />
@@ -27,7 +29,7 @@
             FocusVisualPrimaryBrush="{StaticResource PickerFocusBrush}"
             FocusVisualSecondaryBrush="{StaticResource PickerFocusHaloBrush}"
             AutomationProperties.AutomationId="RepositoryPickerButton"
-            Click="PickerButton_Click"
+            Click="PickerButton_Click" KeyDown="PickerButton_KeyDown"
             RenderTransformOrigin="0.5,0.5">
         <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
         <Button.Template>
@@ -89,10 +91,21 @@
             </Grid>
 
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0" MinWidth="0">
-                <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold"
-                           Foreground="{StaticResource PickerTextBrush}"
-                           TextTrimming="CharacterEllipsis" MaxLines="1"
-                           AutomationProperties.AutomationId="RepositoryPickerTitle" />
+                <!-- 仓库名 + 「有新版本」角标同一行：角标跟着名字走，不单独占一行，
+                     否则窄窗口下标题会被挤成省略号。 -->
+                <StackPanel Orientation="Horizontal" Spacing="6" MinWidth="0">
+                    <TextBlock x:Name="TitleText" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{StaticResource PickerTextBrush}"
+                               TextTrimming="CharacterEllipsis" MaxLines="1"
+                               AutomationProperties.AutomationId="RepositoryPickerTitle" />
+                    <Border x:Name="UpdateBadge" Visibility="Collapsed" VerticalAlignment="Center"
+                            Padding="5,0" BorderThickness="1" CornerRadius="4"
+                            BorderBrush="{StaticResource PickerUpdateBrush}"
+                            AutomationProperties.AutomationId="RepositoryUpdateBadge">
+                        <TextBlock x:Name="UpdateBadgeText" FontSize="10" FontWeight="SemiBold"
+                                   Foreground="{StaticResource PickerUpdateBrush}" />
+                    </Border>
+                </StackPanel>
                 <TextBlock x:Name="DetailText" FontSize="10" Foreground="{StaticResource PickerMutedBrush}"
                            TextTrimming="CharacterEllipsis" MaxLines="1" Visibility="Collapsed" />
             </StackPanel>

@@ -30,12 +30,28 @@ public sealed partial class LauncherThemePlayback : UserControl
     private static readonly TimeSpan IntroWatchdog = TimeSpan.FromMinutes(2);
 
     /// <summary>
+    /// 帧计数多久没涨就认定画面停摆。3 秒足够跨过最小化回来后的第一拍，
+    /// 又短到用户还来不及觉得「卡死了」。
+    /// </summary>
+    private const int FrameStallThresholdMilliseconds = 3000;
+
+    /// <summary>自愈连续几次没用之后放宽重试间隔，免得对着「窗口真被挡住」一直戳。</summary>
+    private const int FastRepairAttempts = 3;
+    private const int SlowRepairIntervalMilliseconds = 15000;
+
+    /// <summary>
     /// 主题播放的失败原因原先只写 Debug 输出，用户机器上等于没有；这里统一落进
     /// launcher.log，出了问题才有据可查。
     /// </summary>
     private static void ThemeLog(string message) => Engine.LauncherLog.Write("theme", message);
 
     private bool _surfaceSuspended;
+    // 窗口是不是真的最小化了。自愈只在「窗口可见、非最小化」时才敢动场景层。
+    private bool _windowMinimized;
+    // 帧心跳看门狗：每秒看一眼渲染器报上来的累计帧数，长时间不涨就自愈一次。
+    // loading（mode=game）和开场（mode=launcher）共用这个控件和这套判定，
+    // 所以 loading 层卡住时它同样会被覆盖到。
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _frameWatchdog;
 
     private readonly LauncherThemeRenderClock _renderClock = new();
     private readonly Dictionary<string, BitmapImage> _frameBitmaps = new(StringComparer.OrdinalIgnoreCase);
@@ -62,10 +78,19 @@ public sealed partial class LauncherThemePlayback : UserControl
         SceneFront.ImageOpened += Frame_ImageOpened;
         SceneFront.ImageFailed += Frame_ImageFailed;
         SceneBack.ImageFailed += Frame_ImageFailed;
+        _frameWatchdog = DispatcherQueue.CreateTimer();
+        _frameWatchdog.Interval = TimeSpan.FromSeconds(1);
+        _frameWatchdog.Tick += FrameWatchdog_Tick;
     }
 
     internal event EventHandler? ReturnRequested;
     internal event Action<bool>? PlaybackPresentationChanged;
+    /// <summary>
+    /// 帧停摆时请宿主按「窗口到底可不可见」重新裁决一次场景层。
+    /// 折叠/恢复的唯一真相在 MainWindow 的 _themeSurfaceSuspended，自愈不能自己另立一套，
+    /// 否则两边状态一错位，最小化就再也折叠不下去了。
+    /// </summary>
+    internal event Action<string>? SurfaceRepairRequested;
     internal string CaptionLanguage { get; set; } = "zh-CN";
     internal bool IsOpen => _run is { IsPresented: true };
 
@@ -99,6 +124,12 @@ public sealed partial class LauncherThemePlayback : UserControl
         if (_run is { IsIntro: false } run)
             PublishLoadingStatus(run);
     }
+
+    /// <summary>
+    /// 记录窗口是否真的最小化（由 MainWindow 按 Presenter 状态判定后传进来）。
+    /// 自愈逻辑靠它避开有意的折叠：最小化时折叠是对的，不该被「复原」。
+    /// </summary>
+    internal void SetWindowMinimized(bool minimized) => _windowMinimized = minimized;
 
     /// <summary>
     /// 折叠/恢复整个场景层。最小的那个"从合成树里摘出去"动作就够了：控件不再参与合成，
@@ -148,6 +179,145 @@ public sealed partial class LauncherThemePlayback : UserControl
         }
         if (repaired)
             ThemeLog($"场景层可见性兜底复原（{reason}）：run={(_run?.Mode ?? "(无)")} sceneHost={SceneHost.Visibility} self={Visibility}");
+    }
+
+    /// <summary>
+    /// 帧心跳看门狗。页面每 500ms 报一次「节流层放行过的帧数」，计数不涨就说明时间轴停了：
+    /// 要么场景层被折叠（WebView 不进合成树，Chromium 停掉 rAF），要么可见性通知整轮丢了、
+    /// 元素自己以为还是隐藏的。两种情况都不该等用户去最小化/还原——这里主动救一次。
+    /// <para>
+    /// mode=launcher 的开场和 mode=game 的 loading 共用一个控件、一套判定、一条心跳，
+    /// 所以 loading 层同样被覆盖（它的 WebView 是另一个实例，但归同一次 run 管）。
+    /// </para>
+    /// </summary>
+    private void FrameWatchdog_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+    {
+        if (_disposed || _run is not { } run || !IsActive(run) || !run.IsPresented)
+            return;
+
+        long now = Environment.TickCount64;
+        if (run.Video is { } video)
+        {
+            LogVideoProgress(run, video, now);
+            return;
+        }
+        // 帧序列 / 还没收到第一次心跳：没有可判的帧计数。
+        if (run.WebFrames < 0)
+            return;
+
+        if (run.WebFrames != run.WebFramesAtLastProgress)
+        {
+            run.WebFramesAtLastProgress = run.WebFrames;
+            run.LastProgressTicks = now;
+            run.RepairAttempts = 0;
+        }
+
+        // 帧在动不等于画面在动：主循环可能每帧都在画同一格（时间轴被卡住时就是这样，
+        // 现场表现是画面完全静止）。所以时间轴位置不动同样算停摆。
+        if (run.TimelineElapsed >= 0 && run.TimelineElapsed != run.TimelineAtLastProgress)
+        {
+            run.TimelineAtLastProgress = run.TimelineElapsed;
+            run.LastProgressTicks = now;
+            run.RepairAttempts = 0;
+        }
+
+        // 有意的停：最小化或场景层挂起时什么都不做，也别把人家的停摆时间攒成"该自愈了"。
+        if (_windowMinimized || _surfaceSuspended)
+        {
+            run.LastProgressTicks = now;
+            return;
+        }
+
+        if (now - run.LastLogTicks >= 2000)
+        {
+            run.LastLogTicks = now;
+            ThemeLog($"渲染器心跳（mode={run.Mode}）：累计帧={run.WebFrames}（+{run.WebFrames - run.WebFramesAtLastLog}）" +
+                $" hidden={run.WebHidden} 距上次推进={now - run.LastProgressTicks}ms" +
+                $" cue帧={run.CueFrames}（+{run.CueFrames - run.CueFramesAtLastLog}） cue挂起={run.CueSuspended}" +
+                $" 时间轴={run.TimelineElapsed:0.00}s 本幕={run.TimelineSceneElapsed:0.00}s");
+            run.WebFramesAtLastLog = run.WebFrames;
+            run.CueFramesAtLastLog = run.CueFrames;
+        }
+
+        long stalled = now - run.LastProgressTicks;
+        int threshold = run.RepairAttempts < FastRepairAttempts
+            ? FrameStallThresholdMilliseconds
+            : SlowRepairIntervalMilliseconds;
+        if (stalled < threshold)
+            return;
+
+        RepairStalledFrames(run, stalled);
+    }
+
+    /// <summary>开场视频走原生 MediaPlayerElement，没有帧计数可看，只能记播放进度当活性证据。</summary>
+    private void LogVideoProgress(PlaybackRun run, MediaPlayer video, long now)
+    {
+        if (now - run.LastLogTicks < 2000)
+            return;
+        run.LastLogTicks = now;
+        try
+        {
+            var session = video.PlaybackSession;
+            ThemeLog($"开场视频心跳（mode={run.Mode}）：state={session.PlaybackState} position={session.Position.TotalSeconds:0.0}s");
+        }
+        catch (Exception error) when (IsPlaybackError(error))
+        {
+            Debug.WriteLine($"Theme video session could not be read: {error.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 帧停摆的一次自愈：先让宿主按真实窗口状态重判场景层，再把 WebView 的可见性脉冲一次，
+    /// 最后敲一下页面让它重新排队。三件事合起来才覆盖两种成因（场景层被折叠 / 可见性通知丢失）。
+    /// </summary>
+    private void RepairStalledFrames(PlaybackRun run, long stalledMilliseconds)
+    {
+        run.LastProgressTicks = Environment.TickCount64;
+        run.RepairAttempts++;
+        ThemeLog($"帧停摆自愈（第{run.RepairAttempts}次）：mode={run.Mode} 停摆={stalledMilliseconds}ms " +
+            $"hidden={run.WebHidden} sceneHost={SceneHost.Visibility} self={Visibility} " +
+            $"windowMinimized={_windowMinimized} surfaceSuspended={_surfaceSuspended}");
+
+        // 场景层到底该不该折叠只有宿主知道（它才拿得到 Presenter 状态）。
+        SurfaceRepairRequested?.Invoke("帧停摆自愈");
+        EnsureSurfaceVisible("帧停摆自愈");
+        PulseRendererVisibility(run);
+        NudgeRenderer(run);
+    }
+
+    /// <summary>
+    /// 给 WebView 元素做一次「隐藏→显示」的脉冲。
+    /// <para>
+    /// WebView2 的页面可见性跟的是元素自身的可见性通知：祖先被折叠过而元素自己没变过时，
+    /// 这一轮通知可能整轮丢掉，页面就一直以为自己是 hidden，rAF 不再回调。
+    /// 改一次元素自己的 Visibility 一定会再发一次通知，Chromium 随即恢复做帧。
+    /// </para>
+    /// </summary>
+    private void PulseRendererVisibility(PlaybackRun run)
+    {
+        if (run.Renderer is not { } renderer || renderer.Visibility != Visibility.Visible)
+            return;
+        renderer.Visibility = Visibility.Collapsed;
+        _ = DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (IsActive(run) && ReferenceEquals(run.Renderer, renderer))
+                renderer.Visibility = Visibility.Visible;
+        });
+    }
+
+    /// <summary>告诉页面「该重新排队了」：它只会重置节流基准 + 触发一次 visibilitychange。</summary>
+    private void NudgeRenderer(PlaybackRun run)
+    {
+        if (run.Core is not { } core)
+            return;
+        try
+        {
+            core.PostWebMessageAsJson("{\"type\":\"nudge\"}");
+        }
+        catch (Exception error) when (IsPlaybackError(error))
+        {
+            Debug.WriteLine($"Theme renderer could not be nudged: {error.Message}");
+        }
     }
 
     internal async Task PlayLauncherIntroAsync(LauncherThemePack theme, Func<string, string> text, bool reduceMotion)
@@ -204,6 +374,16 @@ public sealed partial class LauncherThemePlayback : UserControl
         {
             if (theme is not null && !reduceMotion && !_highContrast)
                 PrepareSoundtrack(run, theme);
+
+            // 先把场景层显示出来再建渲染器，顺序不能反。
+            // 开场那条路径一直是先 OpenSurfaceAsync 再 StartWebRendererAsync；
+            // loading 这条以前是先建 WebView、最后才开场景层（那时 PlaybackRoot.Opacity 还是 0）。
+            // WebView2 在「祖先不可见」的状态下初始化，内部 controller 可能是不可见的，
+            // 之后页面照常跑、画布照常重画，合成树上却未必出现 —— 属于「没必要冒的险」。
+            // 统一成先开层、后建渲染器，两条路径就同一个形状了。
+            await OpenSurfaceAsync(run);
+            if (!IsActive(run))
+                return false;
 
             if (theme is null || reduceMotion || _highContrast)
             {
@@ -339,6 +519,7 @@ public sealed partial class LauncherThemePlayback : UserControl
             return;
         _disposed = true;
         ResetPlayback();
+        _frameWatchdog.Tick -= FrameWatchdog_Tick;
         _renderClock.Tick -= RenderClock_Tick;
         _renderClock.Dispose();
         _windowRoot = null;
@@ -361,6 +542,7 @@ public sealed partial class LauncherThemePlayback : UserControl
         // Keep a laid-out, visible WebView so it can draw and report its first frame.
         // The transparent playback root does not cover or interact with the launcher yet.
         Visibility = Visibility.Visible;
+        _frameWatchdog.Start();
         return run;
     }
 
@@ -482,6 +664,7 @@ public sealed partial class LauncherThemePlayback : UserControl
                 root.PreviewKeyUp -= Playback_PreviewKeyUp;
             }
             run?.Cancellation.Cancel();
+            _frameWatchdog.Stop();
             StopSurfaceAnimation();
             IsTabStop = false;
             IsHitTestVisible = false;
@@ -517,6 +700,11 @@ public sealed partial class LauncherThemePlayback : UserControl
         var files = RendererFiles.ToDictionary(name => "/" + name,
             name => File.ReadAllBytes(Path.Combine(rendererRoot, name)), StringComparer.Ordinal);
         ThemeLog($"启动渲染器：mode={run.Mode} pack={theme.Id} variant={theme.GameVariant} root={theme.RootPath}");
+        // 场景层还没显示出来就建 WebView，是「画面永远不出现」的已知成因（见 ShowGameLaunchAsync 的注释）。
+        // 记下来：万一以后又有人把顺序改回去，首帧到达时还能补一次可见性脉冲救回来。
+        run.RendererCreatedWhileClosed = !run.IsPresented || PlaybackRoot.Opacity < 0.99;
+        ThemeLog($"渲染器创建时场景层状态：presented={run.IsPresented} opacity={PlaybackRoot.Opacity:0.00} " +
+            $"sceneHost={SceneHost.Visibility} size={SceneHost.ActualWidth:0}x{SceneHost.ActualHeight:0}");
 
         // Each run owns its controller and page, so disposal or late browser
         // callbacks from a previous preview cannot change the next one.
@@ -652,6 +840,21 @@ public sealed partial class LauncherThemePlayback : UserControl
                     // 页面报告自身隐藏（窗口最小化）时不再顺着停掉声音：最小化只留音乐。
                     // 画布由 SetSurfaceSuspended 在窗口不可见时折叠掉。
                     break;
+                case "heartbeat":
+                    // 看门狗的输入：节流层放行的帧数 + 页面自己以为的可见性。
+                    if (data.TryGetProperty("frames", out var frames) && frames.TryGetInt32(out int frameCount))
+                        run.WebFrames = frameCount;
+                    run.WebHidden = data.TryGetProperty("hidden", out var hidden) && hidden.ValueKind == JsonValueKind.True;
+                    if (data.TryGetProperty("cueFrames", out var cueFrames) && cueFrames.TryGetInt32(out int cueFrameCount))
+                        run.CueFrames = cueFrameCount;
+                    run.CueSuspended = data.TryGetProperty("cueSuspended", out var cueSuspended) && cueSuspended.ValueKind == JsonValueKind.True;
+                    if (data.TryGetProperty("elapsed", out var timelineElapsed) && timelineElapsed.TryGetDouble(out double elapsed))
+                        run.TimelineElapsed = elapsed;
+                    if (data.TryGetProperty("sceneElapsed", out var sceneElapsed) && sceneElapsed.TryGetDouble(out double sceneTime))
+                        run.TimelineSceneElapsed = sceneTime;
+                    if (run.LastProgressTicks == 0)
+                        run.LastProgressTicks = Environment.TickCount64;
+                    break;
                 case "completed" when run.IsIntro:
                     run.FirstFrame.TrySetResult();
                     run.Finished.TrySetResult();
@@ -749,6 +952,15 @@ public sealed partial class LauncherThemePlayback : UserControl
             PublishLoadingStatus(run);
         if (!run.SoundtrackSuspended)
             SetSoundtrackSuspended(run, false);
+        // 兜底：渲染器是在场景层不可见时建的 —— 它内部很可能一直以为自己不可见。
+        // 首帧既然到了，就趁这时候给元素一次可见性脉冲，让 WebView2 重新同步可见性。
+        if (run.RendererCreatedWhileClosed)
+        {
+            run.RendererCreatedWhileClosed = false;
+            ThemeLog($"渲染器是在场景层不可见时创建的（mode={run.Mode}），首帧到达后补一次可见性脉冲");
+            PulseRendererVisibility(run);
+            NudgeRenderer(run);
+        }
     }
 
     private void PrepareSoundtrack(PlaybackRun run, LauncherThemePack theme)
@@ -1123,6 +1335,11 @@ public sealed partial class LauncherThemePlayback : UserControl
 
     private Task AnimateSurfaceAsync(bool opening, bool reduceMotion)
     {
+        // 这一层是整窗的 Grid，Background 是实色：**哪怕 Opacity=0 也照样吃指针**。
+        // 它 ZIndex 比主界面的仓库面板、参数浮层都高，所以只要它保留命中测试，
+        // 那几层就收不到滚轮和点击（表现为"列表滚不动、点了没反应"）。
+        // 只在真正播放（opening）时接指针，收起时立刻放行。
+        PlaybackRoot.IsHitTestVisible = opening;
         double from = PlaybackRoot.Opacity;
         StopSurfaceAnimation();
         double target = opening ? 1 : 0;
@@ -1139,7 +1356,6 @@ public sealed partial class LauncherThemePlayback : UserControl
             To = target,
             Duration = TimeSpan.FromMilliseconds(opening ? 300 : 240),
             EasingFunction = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(fade, PlaybackRoot);
         Storyboard.SetTargetProperty(fade, "Opacity");
@@ -1282,6 +1498,25 @@ public sealed partial class LauncherThemePlayback : UserControl
         internal MediaPlayer? Soundtrack { get; set; }
         internal List<MediaSource> SoundtrackSources { get; } = new();
         internal bool SoundtrackSuspended { get; set; }
+        /// <summary>渲染器报上来的累计帧数；-1 = 还没有渲染器心跳（视频 / 帧序列）。</summary>
+        internal int WebFrames { get; set; } = -1;
+        internal int WebFramesAtLastProgress { get; set; } = -1;
+        internal int WebFramesAtLastLog { get; set; }
+        internal bool WebHidden { get; set; }
+        /// <summary>上一次帧计数上涨（或有意停摆重置）的时刻，Environment.TickCount64。</summary>
+        internal long LastProgressTicks { get; set; }
+        internal long LastLogTicks { get; set; }
+        internal int RepairAttempts { get; set; }
+        /// <summary>转圈（loading cue）自己画了多少帧，-1 = 这个变体没有动态 cue。</summary>
+        internal int CueFrames { get; set; } = -1;
+        internal int CueFramesAtLastLog { get; set; }
+        internal bool CueSuspended { get; set; }
+        /// <summary>渲染器创建时场景层还没显示（Opacity&lt;1 / 未 present）。</summary>
+        internal bool RendererCreatedWhileClosed { get; set; }
+        /// <summary>页面自报的时间轴位置（秒）；-1 = 这个变体不上报。</summary>
+        internal double TimelineElapsed { get; set; } = -1;
+        internal double TimelineSceneElapsed { get; set; } = -1;
+        internal double TimelineAtLastProgress { get; set; } = -1;
         internal bool SoundtrackStarted { get; set; }
         internal WebView2? Renderer { get; set; }
         internal Task? WebInitialization { get; set; }

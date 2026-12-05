@@ -127,9 +127,16 @@ internal sealed class RepositoryPrecompileSpec
 }
 
 /// <summary>
-/// version.json 的 <c>extras[]</c>：端口首次启动时可能需要的可选文件（Darner 的 NVIDIA DLSS /
-/// FidelityFX 就是这种）。端口自己在终端里问"要不要下载"，启动器改用自己的弹窗，
-/// 下载仍由端口自己的子命令完成（<c>get-dlss</c> 之类）。
+/// version.json 的 <c>extras[]</c>：端口需要的可选文件（NVIDIA DLSS / AMD FidelityFX 这类）。
+/// <para>
+/// 装法有两种，都由契约声明、启动器不认仓库：
+/// <list type="number">
+/// <item><c>source</c>（后加的那套）：启动器自己下载，走「连接」页的代理 / 镜像 / 续传 / 重试，
+/// 按 <c>target</c> 落盘。网络差的机器只有这条路能成。</item>
+/// <item><c>command</c>（老契约只有这个）：跑端口自己的下载子命令，例如 <c>get-dlss</c>。
+/// 它自己联网，多半不认我们的代理，所以是兜底而不是首选。</item>
+/// </list>
+/// </para>
 /// </summary>
 internal sealed class RepositoryExtra
 {
@@ -141,15 +148,96 @@ internal sealed class RepositoryExtra
     /// <summary>文件要落在哪（占位符展开后是绝对路径）。</summary>
     internal string Target { get; init; } = string.Empty;
 
-    /// <summary>这个文件存在就算齐了；空表示不做存在性检查。</summary>
+    /// <summary>
+    /// 这个文件存在就算齐了；空表示不做存在性检查。
+    /// 相对 <see cref="Target"/>，在整棵子树里找（端口常把归档解成自己的子目录层级），
+    /// 支持 <c>*</c> / <c>?</c> 通配。
+    /// </summary>
     internal string Marker { get; init; } = string.Empty;
 
-    /// <summary>下载用的端口子命令，例如 <c>["get-dlss"]</c>。</summary>
+    /// <summary>下载用的端口子命令，例如 <c>["get-dlss"]</c>；有 <see cref="Source"/> 时只是兜底。</summary>
     internal IReadOnlyList<string> Command { get; init; } = [];
 
-    /// <summary>只有这个设置项取这些值以外时才问（例如 dlss != off）。</summary>
+    /// <summary>启动器代下的声明；null 表示老契约，只能靠端口自己的子命令。</summary>
+    internal RepositoryExtraSource? Source { get; init; }
+
+    /// <summary>只有这个设置项真的是"要用"时才装（例如 dlss 不为 off、fgType 不为 off）。</summary>
     internal string SettingKey { get; init; } = string.Empty;
     internal IReadOnlyList<string> SkipWhen { get; init; } = [];
+
+    /// <summary>至少得有一条能装的路，否则这条 extras 没有意义。</summary>
+    internal bool IsActionable => Source is { IsUsable: true } || Command.Count > 0;
+}
+
+/// <summary>
+/// <c>extras[].source</c>：启动器代下的声明（纯 schema，不认识任何具体仓库）。
+/// <para>
+/// <c>kind = "zip"</c>（默认）：下一个归档，只取 <see cref="Entries"/> 里点名的条目；
+/// <c>kind = "files"</c>：逐个下 <see cref="Files"/> 里的单文件（适合"官方仓库里几个固定 dll"这种源）。
+/// </para>
+/// </summary>
+internal sealed class RepositoryExtraSource
+{
+    /// <summary><c>zip</c> 或 <c>files</c>；其它值按 <c>zip</c> 处理。</summary>
+    internal string Kind { get; init; } = "zip";
+
+    /// <summary>zip 模式的归档地址（绝对 http(s) URL，可用 <c>{dataDir}</c> 之类占位符）。</summary>
+    internal string Url { get; init; } = string.Empty;
+
+    /// <summary>归档登记的字节数；只用于日志与上限判断，缺省 0 = 不检查。</summary>
+    internal long SizeBytes { get; init; }
+
+    /// <summary>归档整包的 SHA-256（hex）；空 = 不校验整包。</summary>
+    internal string Sha256 { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 只取哪些条目：按 zip 内的完整相对路径做通配匹配（<c>*</c> 不跨目录，<c>**</c> 跨）。
+    /// 空 = 全部条目。
+    /// </summary>
+    internal IReadOnlyList<string> Entries { get; init; } = [];
+
+    /// <summary>true（默认）= 保留条目在归档里的相对目录；false = 只取文件名平铺到目标目录。</summary>
+    internal bool KeepLayout { get; init; } = true;
+
+    /// <summary>显式指定要去掉的归档内前缀；空 = 自动去掉所有选中条目的共同顶层目录。</summary>
+    internal string StripPrefix { get; init; } = string.Empty;
+
+    /// <summary>落盘时在 <c>extras[].target</c> 下面再套一层子目录（例如 <c>Streamline</c>）。</summary>
+    internal string Dir { get; init; } = string.Empty;
+
+    /// <summary><c>kind = files</c> 时的单文件清单。</summary>
+    internal IReadOnlyList<RepositoryExtraFile> Files { get; init; } = [];
+
+    internal bool IsUsable => Url.Length > 0 || Files.Any(file => file.Url.Length > 0);
+}
+
+/// <summary><c>extras[].source.files[]</c>：一个要单独下载的文件。</summary>
+internal sealed class RepositoryExtraFile
+{
+    internal string Url { get; init; } = string.Empty;
+
+    /// <summary>落盘文件名；空 = 取 URL 最后一段。</summary>
+    internal string Name { get; init; } = string.Empty;
+
+    /// <summary>在 <c>source.dir</c> 下面再套一层子目录；空 = 直接放。</summary>
+    internal string Dir { get; init; } = string.Empty;
+
+    /// <summary>这个文件的 SHA-256（hex）；空 = 不校验。</summary>
+    internal string Sha256 { get; init; } = string.Empty;
+
+    /// <summary>登记的文件字节数；只用于日志，缺省 0 = 不检查。</summary>
+    internal long SizeBytes { get; init; }
+
+    /// <summary>落盘文件名：声明的 name 优先，否则取 URL 最后一段（去掉查询串）。</summary>
+    internal string FileName => Name.Length > 0 ? Name : FileNameOf(Url);
+
+    private static string FileNameOf(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri))
+            return string.Empty;
+        string name = Path.GetFileName(uri.AbsolutePath);
+        return name.Length > 0 ? Uri.UnescapeDataString(name) : string.Empty;
+    }
 }
 /// <summary>version.json 的 <c>shaderCache</c> 契约；<see cref="RepositoryShaderCache.Supported"/> 为 false 时整块不参与。</summary>
 internal sealed class RepositoryShaderCache
@@ -164,7 +252,22 @@ internal sealed class RepositoryShaderCache
 internal sealed class RepositoryRecord
 {
     internal string Repo { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 兼容字段：等于 <see cref="Categories"/> 的第一个。旧代码只看这一个，别再往它上面加逻辑。
+    /// </summary>
     internal string Category { get; init; } = string.Empty;
+
+    /// <summary>
+    /// 这个仓库适配的所有品牌（Nvidia / AMD / Intel，按这个顺序）。
+    ///
+    /// 以前只存一个字符串，于是「NVIDIA 和 AMD 都能跑」的仓库只能挑一个标，
+    /// 用户看到 AMD 标签就以为 N 卡装不了（或者反过来）。现在目录里的
+    /// <c>gpuVendor</c> 仍可能是单值，但 <c>builds[].gpuCompatibility.vendors</c>
+    /// 本来就分构建写清楚了，两边并起来才是真实情况。
+    /// </summary>
+    internal IReadOnlyList<string> Categories { get; init; } = [];
+
     internal string Icon { get; init; } = string.Empty;
     internal IReadOnlyDictionary<string, string> Titles { get; init; } = new Dictionary<string, string>();
     internal IReadOnlyDictionary<string, string> Descriptions { get; init; } = new Dictionary<string, string>();
@@ -261,12 +364,31 @@ internal sealed class RepositoryCatalog
             if (versions.Count == 0)
                 continue;
 
+            // 品牌 = 目录声明的（gpuVendor/category，可能是 "nvidia, amd" 这种）∪ 各构建声明的 vendors。
+            // 取并集而不是挑一个：一个仓库同时发 N 卡和 A 卡构建是很常见的，
+            // 只标一个会让另一边的用户以为装不了。
+            var declared = NormalizeCategories(Text(item["gpuVendor"]) is { Length: > 0 } vendor
+                ? vendor
+                : Text(item["category"]));
+            var fromBuilds = versions
+                .SelectMany(version => version.Builds)
+                .SelectMany(build => build.Vendors)
+                .Select(NormalizeCategory)
+                .Where(name => name.Length > 0);
+            var categories = declared
+                .Concat(fromBuilds)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(name => Array.IndexOf(RepositoryBuildMatcher.VendorOrder, name) is var index && index >= 0
+                    ? index
+                    : int.MaxValue)
+                .ThenBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
             repositories.Add(new RepositoryRecord
             {
                 Repo = repo,
-                Category = NormalizeCategory(Text(item["gpuVendor"]) is { Length: > 0 } vendor
-                    ? vendor
-                    : Text(item["category"])),
+                Category = categories.FirstOrDefault() ?? string.Empty,
+                Categories = categories,
                 Icon = Text(item["icon"]),
                 Titles = LocaleMap(item["title"]),
                 Descriptions = LocaleMap(item["description"]),
@@ -340,7 +462,10 @@ internal sealed class RepositoryCatalog
     };
 
     /// <summary>settings[]：缺 key/type 的条目直接丢掉，坏条目不影响整表。</summary>
-    /// <summary>version.json 的 <c>extras[]</c>；坏的条目直接跳过，不影响启动。</summary>
+    /// <summary>
+    /// version.json 的 <c>extras[]</c>；坏的条目直接跳过，不影响启动。
+    /// 每条要么有 <c>command</c>（端口自己下），要么有可用的 <c>source</c>（启动器代下）。
+    /// </summary>
     private static IReadOnlyList<RepositoryExtra> ParseExtras(JsonNode? node)
     {
         if (node is not JsonArray array)
@@ -354,7 +479,8 @@ internal sealed class RepositoryCatalog
             string id = Text(item["id"]);
             string target = Text(item["target"]);
             IReadOnlyList<string> command = Strings(item["command"]);
-            if (id.Length == 0 || target.Length == 0 || command.Count == 0)
+            RepositoryExtraSource? source = ParseExtraSource(item["source"]);
+            if (id.Length == 0 || target.Length == 0 || (command.Count == 0 && source is not { IsUsable: true }))
                 continue;
 
             extras.Add(new RepositoryExtra
@@ -366,11 +492,76 @@ internal sealed class RepositoryCatalog
                 Target = target,
                 Marker = Text(item["marker"]),
                 Command = command,
+                Source = source,
                 SettingKey = Text(item["settingKey"]),
                 SkipWhen = Strings(item["skipWhen"]),
             });
         }
         return extras;
+    }
+
+    /// <summary>
+    /// <c>extras[].source</c>：启动器代下的声明。写成"认得就收、认不得就当没写"，
+    /// 这样以后加字段不会让老启动器读不出整条 extras。
+    /// </summary>
+    private static RepositoryExtraSource? ParseExtraSource(JsonNode? node)
+    {
+        if (node is not JsonObject item)
+            return null;
+
+        string kind = Text(item["kind"]).ToLowerInvariant();
+        if (kind.Length == 0)
+            kind = "zip";
+
+        var files = new List<RepositoryExtraFile>();
+        if (item["files"] is JsonArray fileArray)
+        {
+            foreach (JsonNode? entry in fileArray)
+            {
+                if (entry is not JsonObject file)
+                    continue;
+                string url = Text(file["url"]);
+                if (url.Length == 0)
+                    continue;
+                files.Add(new RepositoryExtraFile
+                {
+                    Url = url,
+                    Name = Text(file["name"]),
+                    Dir = Text(file["dir"]),
+                    Sha256 = Text(file["sha256"]).ToLowerInvariant(),
+                    SizeBytes = Number(file["sizeBytes"]),
+                });
+            }
+        }
+
+        var source = new RepositoryExtraSource
+        {
+            Kind = kind,
+            Url = Text(item["url"]),
+            SizeBytes = Number(item["sizeBytes"]),
+            Sha256 = Text(item["sha256"]).ToLowerInvariant(),
+            Entries = Strings(item["entries"]),
+            KeepLayout = !IsFalse(item["keepLayout"]),
+            StripPrefix = Text(item["stripPrefix"]).Replace('\\', '/').Trim('/'),
+            Dir = Text(item["dir"]).Replace('\\', '/').Trim('/'),
+            Files = files,
+        };
+        return source.IsUsable ? source : null;
+    }
+
+    /// <summary>缺省 true，只有显式 false / 0 / "false" 才算关掉。</summary>
+    private static bool IsFalse(JsonNode? node)
+    {
+        if (node is not JsonValue value)
+            return false;
+        if (value.TryGetValue(out bool flag))
+            return !flag;
+        if (value.TryGetValue(out double number))
+            return number == 0;
+        if (!value.TryGetValue(out string? text) || string.IsNullOrWhiteSpace(text))
+            return false;
+        string trimmed = text.Trim();
+        return trimmed == "0" || string.Equals(trimmed, "false", StringComparison.OrdinalIgnoreCase);
     }
     private static IReadOnlyList<RepositorySetting> ParseSettings(JsonNode? node)
     {
@@ -507,6 +698,24 @@ internal sealed class RepositoryCatalog
         if (value.TryGetValue(out double real) && real > 0 && real < long.MaxValue)
             return (long)real;
         return 0;
+    }
+
+    /// <summary>
+    /// 把 "NVIDIA, AMD"、"nvidia/amd"、"nvidia amd" 这类多值串拆成规范化的品牌集合。
+    /// 目录里目前是单值，但允许写成多值，省得以后还要改解析。
+    /// </summary>
+    private static List<string> NormalizeCategories(string raw)
+    {
+        var result = new List<string>();
+        if (raw.Length == 0)
+            return result;
+        foreach (string piece in raw.Split([',', '/', ';', '|', ' ', '+'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string normalized = NormalizeCategory(piece);
+            if (normalized.Length > 0 && !result.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                result.Add(normalized);
+        }
+        return result;
     }
 
     private static string NormalizeCategory(string raw)
@@ -663,6 +872,14 @@ internal sealed class RepositoryDownloader
 {
     internal const string ConsoleBase = "https://console.vi.ramirinko.top";
     internal const string CatalogUrl = "https://api.ramirinko.top/repos";
+
+    /// <summary>
+    /// 仓库目录的调试覆盖（与主题目录的 <c>LAUNCHER_THEME_CATALOG_URL</c> 同一个套路）。
+    /// 为什么要有：契约里的新字段（<c>extras[].source</c> 之类）得先在本地试过再发到服务器，
+    /// 否则"改了契约但启动器读不出来"只能靠用户踩。
+    /// </summary>
+    internal const string CatalogUrlVariable = "LAUNCHER_REPOSITORY_CATALOG_URL";
+
     private readonly HttpClient _client;
 
     private readonly string _consoleBase;
@@ -672,7 +889,11 @@ internal sealed class RepositoryDownloader
     {
         _client = client;
         _consoleBase = consoleBase.TrimEnd('/');
-        _catalogUrl = catalogUrl;
+        // 只在用默认目录地址时才看覆盖值：测试和别的调用方显式传了地址，就不该被环境变量带走。
+        string configured = string.Equals(catalogUrl, CatalogUrl, StringComparison.Ordinal)
+            ? Environment.GetEnvironmentVariable(CatalogUrlVariable)?.Trim() ?? string.Empty
+            : string.Empty;
+        _catalogUrl = configured.Length > 0 ? configured : catalogUrl;
     }
 
     internal Uri DownloadUri(string assetId) =>
@@ -710,6 +931,11 @@ internal sealed class RepositoryDownloader
     {
         if (!asset.IsUsable)
             throw new InvalidDataException("构建缺少可下载资产");
+        // 仓库位置没定（没选游戏目录、也没显式指定）时目录是空串：宁可在这里明确拒绝，
+        // 也不要让 Directory.CreateDirectory("") 抛一个用户看不懂的 ArgumentException。
+        // 这里抛 InvalidDataException，是因为所有调用方本来就捕获它（会显示成"下载失败：…"）。
+        if (!Path.IsPathFullyQualified(directory))
+            throw new InvalidDataException("仓库位置还没定：请先在设置里选择游戏目录");
         Directory.CreateDirectory(directory);
         string destination = Path.Combine(directory, asset.FileName);
         string part = destination + ".part";

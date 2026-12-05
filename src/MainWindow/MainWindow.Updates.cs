@@ -250,7 +250,9 @@ public sealed partial class MainWindow
             secondaryButtonText: _text.Get("updateDialogLater"),
             closeButtonText: _text.Get("updateDialogIgnore"),
             defaultButton: ContentDialogButton.Primary);
-
+        // Esc / 「稍后」「忽略」「取消」都只是把这次更新提示推掉，算返回手势；
+        // 「立即安装」是提交，不接音效。
+        AttachDialogBackSound(dialog);
 
         CancellationTokenSource? download = null;
         bool installing = false;
@@ -310,6 +312,7 @@ public sealed partial class MainWindow
                     return;
 
                 progressText.Text = _text.Get("updateDialogStartingHelper");
+                EnsureUpdateDataOutsideInstallation();
                 await UpdateHelperLauncher.LaunchAsync(release, _verifiedUpdatePackage,
                     LauncherBuildInfo.Version, download.Token).ConfigureAwait(true);
                 download.Dispose();
@@ -439,6 +442,7 @@ public sealed partial class MainWindow
 
             PublishUpdateState(new UpdateUiSnapshot(UpdateUiActivity.StartingHelper, release.Version,
                 IsWorking: true, SourceConfigured: true));
+            EnsureUpdateDataOutsideInstallation();
             await UpdateHelperLauncher.LaunchAsync(release, _verifiedUpdatePackage, LauncherBuildInfo.Version, action.Token);
             _updateAction = null;
             Close();
@@ -488,8 +492,21 @@ public sealed partial class MainWindow
     private static UpdateFeedClient CreateUpdateOperationClient() =>
         new(LauncherConnectionHttp.CreateHandler(LauncherConnectionRuntime.Settings, LauncherNetworkScope.Download));
 
+    private static void EnsureUpdateDataOutsideInstallation()
+    {
+        LauncherPaths.EnsureDataOutsideInstallation(LauncherPaths.DataDir);
+        var settings = LauncherRuntime.Settings;
+        foreach (string path in new[] { settings.GameDir, settings.DeployRoot, settings.ShaderRoot, settings.Saves.Dir, settings.Saves.BackupDir }
+                     .Concat(settings.Installed.Values.Select(port => port.PortDir)))
+        {
+            if (Path.IsPathFullyQualified(path))
+                LauncherPaths.EnsureDataOutsideInstallation(path);
+        }
+    }
+
     private static string UpdateStagingDirectory()
     {
+        EnsureUpdateDataOutsideInstallation();
         string? configured = Environment.GetEnvironmentVariable("LAUNCHER_UPDATE_DATA_DIR");
         string root = configured is not null && Path.IsPathFullyQualified(configured)
             ? Path.GetFullPath(configured)

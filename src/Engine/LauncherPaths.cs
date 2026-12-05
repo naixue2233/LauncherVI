@@ -45,7 +45,14 @@ internal static class LauncherPaths
     internal static string DashboardCacheFile => Path.Combine(CacheDir, "dashboard.json");
     internal static string DashboardMetaFile => Path.Combine(CacheDir, "dashboard.meta.json");
     internal static string RemoteAdaptersFile => Path.Combine(CacheDir, "adapters.remote.json");
+    /// <summary>本次会话（这次启动）的日志。启动时把上一次的这份折进历史。</summary>
     internal static string LogFile => Path.Combine(LogDir, "launcher.log");
+
+    /// <summary>
+    /// 历史日志：按会话分段追加，每段以「===== session 时间 =====」开头。
+    /// 文件名是用户要的 launcherlog_old.txt，别改 —— 群友按这个名字发文件。
+    /// </summary>
+    internal static string LogHistoryFile => Path.Combine(LogDir, "launcherlog_old.txt");
 
     private static string ResolveDefaultDataDir()
     {
@@ -87,6 +94,7 @@ internal static class LauncherPaths
         if (string.IsNullOrWhiteSpace(target))
             throw new ArgumentException("数据目录不能为空", nameof(target));
         string root = Path.GetFullPath(target.Trim());
+        EnsureDataOutsideInstallation(root);
         string current = DataDir;
         if (string.Equals(root.TrimEnd(Path.DirectorySeparatorChar), current.TrimEnd(Path.DirectorySeparatorChar),
                 StringComparison.OrdinalIgnoreCase))
@@ -135,6 +143,23 @@ internal static class LauncherPaths
         File.WriteAllText(DataRootAnchorFile, root);
         DataDir = root;
         return copied;
+    }
+
+    internal static void EnsureDataOutsideInstallation(string dataDirectory)
+    {
+        // Resolve existing parent junctions too. A migration target may not exist yet.
+        static string ResolveDirectory(DirectoryInfo directory)
+        {
+            if (directory.Parent is null) return directory.FullName;
+            var path = new DirectoryInfo(Path.Combine(ResolveDirectory(directory.Parent), directory.Name));
+            return path.Exists && path.ResolveLinkTarget(true) is { } target ? target.FullName : path.FullName;
+        }
+
+        string relative = Path.GetRelativePath(ResolveDirectory(new DirectoryInfo(AppContext.BaseDirectory)),
+            ResolveDirectory(new DirectoryInfo(dataDirectory)));
+        if (!Path.IsPathRooted(relative) && relative != ".."
+            && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new InvalidOperationException("更新会替换安装目录。请在设置的目录页选择安装目录以外的数据目录，再重启启动器。");
     }
 
     internal static string EnsureDir(string dir)
@@ -288,20 +313,20 @@ internal static class LauncherPaths
             string current = stack.Pop();
             try
             {
-                foreach (string file in Directory.EnumerateFiles(current))
+                var info = new DirectoryInfo(current);
+                foreach (var file in info.EnumerateFiles())
                 {
                     seen += 1;
                     if (seen >= maxEntries)
                         break;
-                    try { total += new FileInfo(file).Length; }
+                    try { total += file.Length; }
                     catch (IOException) { }
                 }
-                foreach (string child in Directory.EnumerateDirectories(current))
+                foreach (var child in info.EnumerateDirectories())
                 {
-                    var info = new DirectoryInfo(child);
-                    if (info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    if (child.Attributes.HasFlag(FileAttributes.ReparsePoint))
                         continue;
-                    stack.Push(child);
+                    stack.Push(child.FullName);
                 }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)

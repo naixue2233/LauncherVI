@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
@@ -11,6 +12,16 @@ string root = Path.Combine(Path.GetFullPath(args.Single()), Guid.NewGuid().ToStr
 Directory.CreateDirectory(root);
 try
 {
+    if (OperatingSystem.IsWindows())
+    {
+        await CheckParentExitAsync();
+        foreach (string name in new[] { "LauncherVI-0.2.0.2.zip", "LauncherVI-0.2.0-alpha.2.zip" })
+        {
+            var handoff = new UpdateHelperRequest(1, root, "0.2.0.1", primary.AbsoluteUri, "fixture", name, "1", "1");
+            Assert(UpdateHelperProtocol.Unprotect(UpdateHelperProtocol.Protect(handoff)).PackageFile == name,
+                "the helper accepts both current numeric filenames and legacy signed prerelease filenames");
+        }
+    }
     using RSA rsa = RSA.Create(2048);
     string publicKey = rsa.ExportSubjectPublicKeyInfoPem();
     byte[] zip = Archive("LauncherVI.exe");
@@ -71,7 +82,7 @@ UpdateRelease release = (await client.CheckAsync("0.1.1.0"))!;
 
     // 清单里的 version 允许四段版本或发布标签：tools/build-installer.ps1 写的是标签。
     Assert(UpdateVersion.Comparable("0.1.1.1") == "0.1.1.1", "four-part manifest versions stay as-is");
-    Assert(UpdateVersion.Comparable("0.1.0-alpha.1") == "0.1.1.0", "release-label manifest versions map to four parts");
+    Assert(UpdateVersion.Comparable("0.1.0-alpha.1") == "0.1.0.1", "release-label manifest versions map to four parts");
     handler.Reply = _ => Response(Sign(zip, version: "0.1.0-alpha.1"));
     Assert(await client.CheckAsync("0.1.1.0") is null, "a label version equal to the installed build must not offer an update");
     await Reject<InvalidDataException>(() =>
@@ -80,12 +91,12 @@ UpdateRelease release = (await client.CheckAsync("0.1.1.0"))!;
         return Task.CompletedTask;
     });
 
-    Assert(UpdateVersion.MapReleaseLabel("0.1.0-alpha.1") == "0.1.1.0", "alpha release label mapping");
-    Assert(UpdateVersion.MapReleaseLabel("0.1.0-rc.1") == "0.1.1.1", "rc release label mapping");
-    Assert(UpdateVersion.MapReleaseLabel("0.1.2-alpha") == "0.1.2.0", "later alpha release label mapping");
-    Assert(UpdateVersion.MapReleaseLabel("0.1.2-rc") == "0.1.2.1", "later rc release label mapping");
-    Assert(UpdateVersion.Compare("0.1.1.1", "0.1.1.0") > 0, "rc must sort after alpha");
-    Assert(UpdateVersion.Compare("0.1.2.0", "0.1.1.1") > 0, "next patch alpha must sort after prior patch rc");
+    Assert(UpdateVersion.MapReleaseLabel("0.1.0-alpha.1") == "0.1.0.1", "alpha label keeps its ordinal");
+    Assert(UpdateVersion.MapReleaseLabel("0.1.0-alpha.2") == "0.1.0.2", "alpha ordinal increments the fourth part");
+    Assert(UpdateVersion.MapReleaseLabel("0.1.0-rc.3") == "0.1.0.3", "rc uses its own ordinal, not a fixed revision");
+    Assert(UpdateVersion.MapReleaseLabel("0.1.2-alpha") == "0.1.2.1", "missing ordinal defaults to 1");
+    Assert(UpdateVersion.MapReleaseLabel("0.2.0-alpha.1") == "0.2.0.1", "0.2.0-alpha.1 maps to 0.2.0.1");
+    Assert(UpdateVersion.Compare("0.1.1.1", "0.1.1.0") > 0, "later ordinal sorts after earlier");
     Assert(!UpdateVersion.IsValid("0.1.1-alpha.1"), "semver text is not a manifest version");
     Assert(!UpdateVersion.IsValid("0.1.01.0"), "numeric components reject leading zeroes");
 
@@ -97,6 +108,30 @@ UpdateRelease release = (await client.CheckAsync("0.1.1.0"))!;
     }
 }
 finally { Directory.Delete(root, recursive: true); }
+
+static async Task CheckParentExitAsync()
+{
+    string shell = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+    using var child = Process.Start(new ProcessStartInfo(shell, "/d /q /c set /p ready=")
+    {
+        UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true
+    })!;
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    try
+    {
+        using var lookup = Process.GetProcessById(child.Id);
+        long ticks = child.StartTime.ToUniversalTime().Ticks;
+        Assert(!await UpdateParentProcess.WaitForExitAsync(lookup, ticks + 1, shell, timeout.Token), "reject a different live process start time");
+        Assert(!await UpdateParentProcess.WaitForExitAsync(lookup, ticks, shell + ".other", timeout.Token), "reject a different live executable");
+        using var lateLookup = Process.GetProcessById(child.Id);
+        var waiting = UpdateParentProcess.WaitForExitAsync(lookup, ticks, shell, timeout.Token);
+        Assert(!waiting.IsCompleted, "wait for the matching live parent");
+        await child.StandardInput.WriteLineAsync("ready");
+        Assert(await waiting, "matching parent exited");
+        Assert(await UpdateParentProcess.WaitForExitAsync(lateLookup, ticks, shell, timeout.Token), "parent exited between lookup and inspection");
+    }
+    finally { child.StandardInput.Close(); }
+}
 
 static HttpResponseMessage Response(byte[] body) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
 static byte[] Archive(string name)

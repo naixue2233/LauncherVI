@@ -269,9 +269,11 @@ internal static class LauncherDeploy
         job.ThrowIfCancelled();
 
         // 3. deploy ----------------------------------------------------------
+        // 仓库位置只从「显式部署目录 → 游戏目录下的 repo」得出：没选游戏目录时这里是空串，
+        // 不再回落到数据目录（C 盘那份本地目录），下面这句检查会把它拦下来。
         string deployRoot = settings.EffectivePortsDir;
         if (!Path.IsPathFullyQualified(deployRoot))
-            return new DeployOutcome { Error = "部署目录必须是绝对路径，请先在设置中指定" };
+            return new DeployOutcome { Error = "仓库位置还没定：请先在设置里选择游戏目录" };
         LauncherPaths.EnsureDir(deployRoot);
 
         string portDir = Path.Combine(deployRoot, LauncherPaths.RepoSegment(repo));

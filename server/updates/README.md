@@ -4,7 +4,7 @@
 
 ## 版本规则
 
-清单的 `version`、`packageFile` 与 Windows `FileVersion` 都使用四段数字 `major.minor.build.revision`，每段为非负 `Int32` 且没有前导零。`node publish.js` 同时接受 alpha/rc 标签并映射为数值版本：`0.1.0-alpha.1` → `0.1.1.0`、`0.1.0-rc.1` → `0.1.1.1`、`0.1.2-alpha` → `0.1.2.0`、`0.1.2-rc` → `0.1.2.1`。同一个四段版本只能签发一份包。
+清单的 `version`、`packageFile` 与 Windows `FileVersion` 都使用四段数字 `major.minor.build.revision`，每段为非负 `Int32` 且没有前导零。`node publish.js` 同时接受 alpha/rc 标签并映射为数值版本：`0.1.0-alpha.1` → `0.1.0.1`、`0.1.0-rc.1` → `0.1.0.1`、`0.1.2-alpha` → `0.1.2.1`、`0.1.2-rc` → `0.1.2.1`。同一个四段版本只能签发一份包。
 
 ## 制备发布包
 

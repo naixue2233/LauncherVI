@@ -19,15 +19,12 @@ function validVersion(version) {
 
 function releaseVersion(value) {
   if (validVersion(value)) return value;
-  const match = /^(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})-(alpha|rc)(?:\.[0-9]+)?$/.exec(value || '');
+  const match = /^(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})\.(0|[1-9][0-9]{0,9})-(alpha|rc)(?:\.([0-9]{1,9}))?$/.exec(value || '');
   if (!match) throw new Error('Release version must be four numeric components or an alpha/rc label.');
-  const major = Number(match[1]);
-  const minor = Number(match[2]);
-  const patch = Number(match[3]);
-  const build = patch === 0 ? 1 : patch;
-  const revision = match[4] === 'alpha' ? 0 : 1;
-  if ([major, minor, build, revision].some(part => part > 2147483647)) throw new Error('Release version component is too large.');
-  return `${major}.${minor}.${build}.${revision}`;
+  const revision = Number(match[5]) || 1;
+  const version = `${match[1]}.${match[2]}.${match[3]}.${revision}`;
+  if (!validVersion(version)) throw new Error('Release version component is too large.');
+  return version;
 }
 
 function verifyEnvelope(bytes, publicKey) {

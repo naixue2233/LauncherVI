@@ -22,6 +22,8 @@ internal sealed class LauncherFocusFrost
         public required Border FrostLayer { get; init; }
         public required AcrylicBrush FrostBrush { get; init; }
         public required bool IsPrimaryAccent { get; init; }
+        // 极速档用的实色替代笔刷：与 FrostBrush 同色同透明度，只是不再参与模糊合成。
+        public SolidColorBrush? FrostTint { get; set; }
         public long ContentCallbackToken { get; set; }
         public bool IsRewrapping { get; set; }
         public Brush? OriginalBackground { get; set; }
@@ -37,6 +39,7 @@ internal sealed class LauncherFocusFrost
     private bool _hasPalette;
     private bool _highContrast;
     private bool _reduceMotion;
+    private AppearanceMotionEffects _motionEffects = AppearanceMotionEffects.Full;
 
     private static bool HasLocalOrStyledValue(FrameworkElement element, DependencyProperty property)
     {
@@ -163,6 +166,8 @@ internal sealed class LauncherFocusFrost
 
         if (_hasPalette)
             ApplyEntryPalette(entry);
+        else
+            ApplyEntryBrush(entry);
     }
 
     internal void Detach(Button button)
@@ -216,6 +221,38 @@ internal sealed class LauncherFocusFrost
         }
     }
 
+    /// <summary>
+    /// 「启动器动态效果」的极速档：焦点霜化本来是一层 AcrylicBrush 模糊，
+    /// 这里换成同色同透明度的实色，焦点提示还在，但不再参与模糊合成。
+    /// </summary>
+    internal void SetMotionEffects(AppearanceMotionEffects effects)
+    {
+        if (_motionEffects == effects)
+            return;
+
+        _motionEffects = effects;
+        foreach (var entry in _entries)
+            ApplyEntryBrush(entry);
+    }
+
+    /// <summary>按当前档位决定焦点层用毛玻璃还是实色 tint；只在引用不同时才换，避免每帧重设背景。</summary>
+    private void ApplyEntryBrush(FrostEntry entry)
+    {
+        if (_motionEffects == AppearanceMotionEffects.Speed)
+        {
+            entry.FrostTint ??= new SolidColorBrush();
+            var tint = LauncherPalette.SpeedTint(entry.FrostBrush);
+            if (entry.FrostTint.Color != tint)
+                entry.FrostTint.Color = tint;
+            if (!ReferenceEquals(entry.FrostLayer.Background, entry.FrostTint))
+                entry.FrostLayer.Background = entry.FrostTint;
+            return;
+        }
+
+        if (!ReferenceEquals(entry.FrostLayer.Background, entry.FrostBrush))
+            entry.FrostLayer.Background = entry.FrostBrush;
+    }
+
     private void ApplyEntryPalette(FrostEntry entry)
     {
         entry.Button.UseSystemFocusVisuals = _highContrast;
@@ -223,6 +260,7 @@ internal sealed class LauncherFocusFrost
 
         if (_highContrast)
         {
+            ApplyEntryBrush(entry);
             entry.FrostLayer.Opacity = 0;
             entry.FrostLayer.Visibility = Visibility.Collapsed;
             return;
@@ -256,6 +294,8 @@ internal sealed class LauncherFocusFrost
             entry.FrostLayer.BorderBrush = new SolidColorBrush(
                 LauncherPalette.WithAlpha(_palette.AccentStrong, _palette.IsDark ? (byte)115 : (byte)95));
         }
+
+        ApplyEntryBrush(entry);
     }
 
     private void ApplyEntryState(FrostEntry entry, bool animate)
@@ -315,7 +355,6 @@ internal sealed class LauncherFocusFrost
             To = targetOpacity,
             Duration = TimeSpan.FromMilliseconds(active ? 185 : 150),
             EasingFunction = new CubicEase { EasingMode = active ? EasingMode.EaseOut : EasingMode.EaseIn },
-            EnableDependentAnimation = true
         };
         Storyboard.SetTarget(animation, entry.FrostLayer);
         Storyboard.SetTargetProperty(animation, "Opacity");

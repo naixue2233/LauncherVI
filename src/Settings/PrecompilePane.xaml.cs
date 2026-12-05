@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Net.Http;
 using LauncherVI.Engine;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -20,9 +21,12 @@ public sealed partial class PrecompilePane : UserControl
     private static readonly (string Key, string Value)[] Modes = LauncherOptionSets.PrecompileModes;
 
     private Func<string, string> _loc = key => key;
+    private string _locale = "zh-CN";
     private bool _loading = true;
     private LauncherJob? _job;
     private CancellationTokenSource? _cancellation;
+    private RepositoryCatalog? _catalog;
+    private bool _fetchingCatalog;
 
     public PrecompilePane()
     {
@@ -33,6 +37,13 @@ public sealed partial class PrecompilePane : UserControl
     internal void ApplyLocalization(LauncherText text)
     {
         _loc = text.Get;
+        _locale = text.Language switch
+        {
+            "zh-Hant" => "zh-TW",
+            "en" => "en",
+            "ja" => "ja",
+            _ => "zh-CN",
+        };
         ModeTitle.Text = _loc("precompileModeTitle");
         ModeHint.Text = _loc("precompileModeHint");
         ModeLabel.Text = _loc("precompileModeLabel");
@@ -81,7 +92,11 @@ public sealed partial class PrecompilePane : UserControl
         JobsBox.Value = precompile.Jobs;
         ArgsBox.Text = string.Join(Environment.NewLine, precompile.ExtraArgs);
         _loading = false;
-        CacheLocationHint.Text = $"{_loc("gameDirShaderLabel")} · {LauncherPrecompile.ResolveCacheDir(settings)}";
+        string repo = settings.Ui.SelectedRepo;
+        string cachePath = repo.Length > 0 && repo != LauncherLocalRepository.Id
+            ? LauncherPrecompile.PortCacheDir(settings, repo)
+            : LauncherPrecompile.ResolveCacheDir(settings);
+        CacheLocationHint.Text = $"{_loc("gameDirShaderLabel")} · {cachePath}";
         UpdateSupport();
     }
 
@@ -99,22 +114,151 @@ public sealed partial class PrecompilePane : UserControl
         selector.SelectedIndex = 0;
     }
 
+    private async Task EnsureCatalogAsync()
+    {
+        if (_fetchingCatalog || _catalog is not null)
+            return;
+        _catalog = LauncherRuntime.RepositoryCatalog;
+        if (_catalog is not null)
+        {
+            UpdateSupport();
+            return;
+        }
+
+        _fetchingCatalog = true;
+        try
+        {
+            var downloader = new RepositoryDownloader(LauncherHttpAccess.Client);
+            _catalog = await downloader.FetchCatalogAsync(CancellationToken.None).ConfigureAwait(true);
+            LauncherRuntime.RepositoryCatalog = _catalog;
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                          or TaskCanceledException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("precompile", $"读取仓库目录失败：{error.Message}");
+        }
+        finally
+        {
+            _fetchingCatalog = false;
+        }
+        UpdateSupport();
+    }
+
+    private static InstalledPort? ResolveInstalled(LauncherSettings settings, string repo, LauncherAdapter? adapter)
+    {
+        var installed = LauncherRuntime.InstalledFor(repo);
+        if (installed is not null)
+            return installed;
+
+        // 兼容仅写入 launcher-builds.json 的下载记录。
+        var builds = LauncherInstalledBuilds.Load()
+            .Where(entry => string.Equals(entry.Repo, repo, StringComparison.OrdinalIgnoreCase)
+                            && Directory.Exists(entry.Directory))
+            .ToList();
+        if (builds.Count == 0)
+            return null;
+
+        string wanted = settings.Ui.SelectedVersion;
+        var picked = (wanted.Length > 0
+                ? builds.FirstOrDefault(entry => string.Equals(entry.Version, wanted, StringComparison.OrdinalIgnoreCase))
+                : null)
+            ?? builds[^1];
+
+        return new InstalledPort
+        {
+            Repo = picked.Repo,
+            PortDir = picked.Directory,
+            Exe = picked.FileName,
+            Version = picked.Version,
+            DeployedAt = picked.InstalledAt,
+            SizeBytes = picked.SizeBytes,
+            AdapterId = adapter?.Id ?? string.Empty,
+            Source = "repository",
+            Launch = adapter?.Launch,
+            Preload = adapter?.Preload,
+        };
+    }
+
+    private RepositoryVersion? ResolveContractVersion(LauncherSettings settings, string repo, InstalledPort? installed,
+        out RepositoryRecord? record)
+    {
+        _catalog = LauncherRuntime.RepositoryCatalog ?? _catalog;
+        record = _catalog?.Find(repo);
+        if (record is null)
+            return null;
+
+        string targetVersion = installed?.Version is { Length: > 0 } installedVer
+            ? installedVer
+            : settings.Ui.SelectedVersion;
+        RepositoryVersion? match = targetVersion.Length > 0
+            ? record.Versions.FirstOrDefault(item => string.Equals(item.Name, targetVersion, StringComparison.OrdinalIgnoreCase))
+            : null;
+        return match ?? record.Versions.FirstOrDefault();
+    }
+
     private void UpdateSupport()
     {
         var settings = LauncherRuntime.Settings;
         string repo = settings.Ui.SelectedRepo;
-        var adapter = LauncherRuntime.AdapterFor(repo);
-        if (adapter is null)
+        if (string.IsNullOrWhiteSpace(repo))
         {
             SupportStatus.Text = _loc("precompileNoRepo");
             RunButton.IsEnabled = false;
             return;
         }
 
-        var (supported, reason) = LauncherPrecompile.Support(adapter);
-        SupportStatus.Text = supported ? string.Format(_loc("precompileSupported"), repo) : reason;
-        bool installed = LauncherRuntime.InstalledFor(repo) is not null;
-        RunButton.IsEnabled = supported && installed && _job is null;
+        if (repo == LauncherLocalRepository.Id)
+        {
+            SupportStatus.Text = _loc("precompileLocalUnsupported");
+            RunButton.IsEnabled = false;
+            return;
+        }
+
+        var adapter = LauncherRuntime.AdapterFor(repo);
+        var installed = ResolveInstalled(settings, repo, adapter);
+        var contractVersion = ResolveContractVersion(settings, repo, installed, out var record);
+        string displayName = record?.Title(_locale) ?? adapter?.Title ?? repo;
+
+        bool contractSupported = contractVersion is { ShaderCache: { Supported: true, Precompile: not null } };
+        bool contractExplicitUnsupported = contractVersion is not null && !contractVersion.ShaderCache.Supported;
+        var adapterSupport = adapter is not null
+            ? LauncherPrecompile.Support(adapter)
+            : (Supported: false, Reason: string.Empty);
+        bool supported = contractSupported || adapterSupport.Supported;
+
+        if (!supported)
+        {
+            if (_catalog is null && !contractExplicitUnsupported)
+            {
+                SupportStatus.Text = string.Format(CultureInfo.CurrentCulture, _loc("precompileChecking"), displayName);
+                RunButton.IsEnabled = false;
+                _ = EnsureCatalogAsync();
+                return;
+            }
+
+            SupportStatus.Text = adapter is not null && adapterSupport.Reason.Length > 0
+                ? adapterSupport.Reason
+                : string.Format(CultureInfo.CurrentCulture, _loc("precompileUnsupported"), displayName);
+            RunButton.IsEnabled = false;
+            return;
+        }
+
+        if (installed is null)
+        {
+            SupportStatus.Text = string.Format(CultureInfo.CurrentCulture, _loc("precompileNotInstalled"), displayName);
+            RunButton.IsEnabled = false;
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(settings.GameDir))
+        {
+            SupportStatus.Text = string.Format(CultureInfo.CurrentCulture, _loc("precompileNeedGameDir"), displayName);
+            RunButton.IsEnabled = false;
+            return;
+        }
+
+        SupportStatus.Text = string.Format(CultureInfo.CurrentCulture, _loc("precompileSupported"), displayName);
+        RunButton.IsEnabled = _job is null;
     }
 
     private void OnLaunch_Toggled(object sender, RoutedEventArgs args)
@@ -159,10 +303,38 @@ public sealed partial class PrecompilePane : UserControl
 
         var settings = LauncherRuntime.Settings;
         string repo = settings.Ui.SelectedRepo;
-        var adapter = LauncherRuntime.AdapterFor(repo);
-        var installed = LauncherRuntime.InstalledFor(repo);
-        if (adapter is null || installed is null)
+        if (string.IsNullOrWhiteSpace(repo) || repo == LauncherLocalRepository.Id)
             return;
+
+        var adapter = LauncherRuntime.AdapterFor(repo);
+        var installed = ResolveInstalled(settings, repo, adapter);
+        var contractVersion = ResolveContractVersion(settings, repo, installed, out _);
+        if (installed is null)
+            return;
+
+        PrecompilePlan? contractPlan = null;
+        string contractError = string.Empty;
+        if (contractVersion is { ShaderCache: { Supported: true, Precompile: not null } })
+        {
+            var context = LauncherLaunch.BuildContractContext(installed, settings, contractVersion);
+            contractPlan = LauncherVersionContract.BuildPrecompilePlan(contractVersion, context, out contractError);
+            if (contractPlan is not null)
+            {
+                foreach (string extra in settings.Precompile.ExtraArgs)
+                {
+                    string filled = LauncherVersionContract.Expand(extra, context);
+                    if (filled.Length > 0)
+                        contractPlan.Args.Add(filled);
+                }
+            }
+        }
+
+        if (contractPlan is null && (adapter is null || !LauncherPrecompile.Support(adapter).Supported))
+        {
+            if (contractError.Length > 0)
+                RunStatus.Text = contractError;
+            return;
+        }
 
         _cancellation = new CancellationTokenSource();
         _job = LauncherRuntime.Jobs.Start("precompile", repo);
@@ -185,8 +357,14 @@ public sealed partial class PrecompilePane : UserControl
         bool completed = false;
         try
         {
-            var (ok, error, cacheDir) = await LauncherPrecompile.RunAsync(job, adapter, settings, installed,
-                LauncherRuntime.GameExePath(), _cancellation.Token).ConfigureAwait(true);
+            var (ok, error, cacheDir, exitCode) = contractPlan is not null
+                ? await LauncherPrecompile.RunPlanAsync(job, contractPlan, _cancellation.Token,
+                    progress: null, showConsole: settings.Ui.LogMode).ConfigureAwait(true)
+                : await LauncherPrecompile.RunAsync(job, adapter!, settings, installed,
+                    LauncherRuntime.GameExePath(), _cancellation.Token,
+                    progress: null, showConsole: settings.Ui.LogMode).ConfigureAwait(true);
+            // 面板上没有日志页，但失败排查全靠这一行：写进日志文件，别只留在界面上。
+            LauncherLog.Write("precompile", $"预编译进程退出码 {exitCode.ToString(CultureInfo.InvariantCulture)}（缓存 {cacheDir}）");
             completed = ok;
             if (ReferenceEquals(_job, job))
             {
@@ -195,6 +373,7 @@ public sealed partial class PrecompilePane : UserControl
             }
             if (ok)
             {
+                settings.MarkShaderCompiled(repo, installed.Version);
                 settings.Stats.LastPrecompileAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
                 LauncherRuntime.Save();
             }
@@ -246,7 +425,6 @@ public sealed partial class PrecompilePane : UserControl
             To = 1,
             Duration = TimeSpan.FromMilliseconds(230),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(fade, PaneBody);
         Storyboard.SetTargetProperty(fade, "Opacity");
@@ -256,7 +434,6 @@ public sealed partial class PrecompilePane : UserControl
             To = 0,
             Duration = TimeSpan.FromMilliseconds(290),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(move, PaneMotion);
         Storyboard.SetTargetProperty(move, "Y");

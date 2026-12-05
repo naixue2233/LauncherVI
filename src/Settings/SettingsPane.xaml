@@ -8,7 +8,7 @@
     PreviewKeyDown="Pane_PreviewKeyDown" PreviewKeyUp="Pane_PreviewKeyUp" SizeChanged="Pane_SizeChanged">
     <UserControl.Resources>
         <SolidColorBrush x:Key="CategoryButtonBrush" Color="Transparent" />
-        <SolidColorBrush x:Key="SelectedCategoryBrush" Color="#FF2F1D2C" />
+        <SolidColorBrush x:Key="SelectedCategoryBrush" Color="#1AFF7AA3" />
         <SolidColorBrush x:Key="CategoryTextBrush" Color="#FF96A1BE" />
         <SolidColorBrush x:Key="SelectedCategoryTextBrush" Color="#FFF3F5FB" />
         <SolidColorBrush x:Key="CategoryMarkerBrush" Color="#FFFF7AA3" />
@@ -25,17 +25,17 @@
         <SolidColorBrush x:Key="OnAccentSoftBrush" Color="#FFFF9EBC" />
         <SolidColorBrush x:Key="TransparentBrush" Color="Transparent" />
         <Style x:Key="CategoryButtonStyle" TargetType="Button">
-            <Setter Property="Height" Value="32" />
+            <Setter Property="Height" Value="36" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Padding" Value="12,0" />
             <Setter Property="Background" Value="{StaticResource CategoryButtonBrush}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Foreground" Value="{StaticResource CategoryTextBrush}" />
-            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="CornerRadius" Value="9" />
             <Setter Property="UseSystemFocusVisuals" Value="False" />
         </Style>
         <Style x:Key="AppearanceComboBoxStyle" TargetType="ComboBox">
@@ -45,20 +45,21 @@
             <Setter Property="FocusVisualSecondaryBrush" Value="{StaticResource AccentSoftBrush}" />
         </Style>
         <Style x:Key="CategoryGroupStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Foreground" Value="{StaticResource AccentStrongBrush}" />
-            <Setter Property="Opacity" Value="0.82" />
-            <Setter Property="Margin" Value="8,4,0,0" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Opacity" Value="0.7" />
+            <Setter Property="CharacterSpacing" Value="80" />
+            <Setter Property="Margin" Value="12,10,0,4" />
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
         <Style x:Key="AppearanceCardStyle" TargetType="Border">
-            <Setter Property="Padding" Value="16,10" />
-            <Setter Property="MinHeight" Value="50" />
+            <Setter Property="Padding" Value="18,14" />
+            <Setter Property="MinHeight" Value="60" />
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="12" />
         </Style>
         <Style x:Key="PreviewActionStyle" TargetType="Button">
             <Setter Property="MinHeight" Value="36" />
@@ -101,7 +102,7 @@
                 </Border.Background>
                 <Border.RenderTransform><TranslateTransform x:Name="PageTranslation" /></Border.RenderTransform>
                 <Grid>
-                    <Grid x:Name="ContentArea" Margin="28,18,28,18" MinWidth="0">
+                    <Grid x:Name="ContentArea" Margin="32,30,72,30" MinWidth="0" HorizontalAlignment="Stretch">
                         <Grid.Resources>
                             <!-- Native template keys, scoped to detail pages. Leave off/disabled states to WinUI. -->
                             <SolidColorBrush x:Key="DetailAccent" Color="Transparent" />
@@ -154,11 +155,13 @@
                             <StaticResource x:Key="ProgressBarForeground" ResourceKey="DetailAccent" />
                         </Grid.Resources>
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                        <TextBlock x:Name="CategoryHeading" Text="通用" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
-                                   Foreground="{StaticResource TitleBrush}" TextWrapping="Wrap" />
+                        <StackPanel Margin="0,0,0,18" Spacing="4">
+                            <TextBlock x:Name="CategoryHeading" Text="通用" FontSize="28" FontWeight="SemiBold"
+                                       Foreground="{StaticResource TitleBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
                         <ScrollViewer x:Name="GeneralSettingsScrollViewer" Grid.Row="1" Visibility="Collapsed" IsTabStop="False"
                                       VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,0,8,0">
+                                      Padding="0,0,18,0">
                             <StackPanel x:Name="GeneralSettingsContent" Spacing="12" Padding="0,0,0,12"
                                         XYFocusKeyboardNavigation="Enabled">
                                 <!-- 界面语言：条目由代码按 launcher-strings.json 里真实存在的语言生成（自称），
@@ -278,7 +281,7 @@
                             <Grid.RenderTransform><TranslateTransform x:Name="EmptyTranslation" Y="8" /></Grid.RenderTransform>
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="340" Margin="24">
                                 <Border Width="58" Height="58" HorizontalAlignment="Center" Background="{StaticResource AccentSoftBrush}" CornerRadius="29">
-                                    <FontIcon x:Name="EmptySectionIcon" Glyph="&#xE713;" FontFamily="Segoe Fluent Icons" FontSize="24"
+                                    <FontIcon x:Name="EmptySectionIcon" Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="24"
                                               Foreground="{StaticResource OnAccentSoftBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 </Border>
                                 <TextBlock x:Name="EmptySectionMessage" FontSize="14" Foreground="{StaticResource MutedBrush}"
@@ -294,10 +297,10 @@
                         <local:PrecompilePane x:Name="PrecompileControl" Grid.Row="1" Visibility="Collapsed" />
                         <ScrollViewer x:Name="AccountScrollViewer" Grid.Row="1" Visibility="Collapsed" IsTabStop="False"
                                       VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,0,8,0">
+                                      Padding="0,0,18,0">
                             <Grid x:Name="AccountContent" MinWidth="0">
                                 <Grid.RenderTransform><TranslateTransform x:Name="AccountTranslation" Y="10" /></Grid.RenderTransform>
-                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                 <Grid x:Name="AccountProfile" Grid.Row="0" ColumnSpacing="16" MinWidth="0">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <PersonPicture x:Name="AccountAvatar" Width="76" Height="76" VerticalAlignment="Top" />
@@ -334,7 +337,25 @@
                                         </StackPanel>
                                     </Grid>
                                 </Border>
-                                <Border x:Name="AccountPreferencesCard" Grid.Row="2" Margin="0,16,0,0" Padding="16,14"
+                                <Border x:Name="AccountLauncherAccentCard" Grid.Row="2" Margin="0,16,0,0"
+                                        Style="{StaticResource AppearanceCardStyle}" Visibility="Collapsed">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnSpacing="10" RowSpacing="6">
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Ellipse Width="16" Height="16" Fill="{StaticResource AccentBrush}" Stroke="{StaticResource LineBrush}"
+                                                     StrokeThickness="1" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                                            <TextBlock x:Name="AccountLauncherAccentLabel" Grid.Column="1" Style="{StaticResource AppearanceLabelStyle}" />
+                                            <ComboBox x:Name="AccountLauncherAccentComboBox" Grid.Row="1" Grid.ColumnSpan="2" CornerRadius="6" HorizontalAlignment="Left" MinWidth="320"
+                                                      Style="{StaticResource AppearanceComboBoxStyle}" DisplayMemberPath="Label" SelectedValuePath="Id"
+                                                      SelectionChanged="ThemeColorComboBox_SelectionChanged"
+                                                      AutomationProperties.AutomationId="AccountLauncherAccentComboBox" />
+                                        </Grid>
+                                        <TextBlock x:Name="AccountLauncherAccentSaveStatus" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                                   TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="AccountPreferencesCard" Grid.Row="3" Margin="0,16,0,0" Padding="16,14"
                                         Background="{StaticResource CardBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Visibility="Collapsed">
                                     <Border.Transitions><TransitionCollection><EntranceThemeTransition FromVerticalOffset="8" /></TransitionCollection></Border.Transitions>
                                     <StackPanel Spacing="12">
@@ -385,14 +406,14 @@
                                         </Grid>
                                     </StackPanel>
                                 </Border>
-                                <StackPanel x:Name="AccountActions" Grid.Row="3" Orientation="Horizontal" Margin="0,20,0,0" Spacing="10">
+                                <StackPanel x:Name="AccountActions" Grid.Row="4" Orientation="Horizontal" Margin="0,20,0,0" Spacing="10">
                                     <Button x:Name="OpenAuthorizationButton" MaxWidth="360" MinHeight="48" Padding="16,8"
                                             Background="{StaticResource AccentBrush}" Foreground="{StaticResource SurfaceBrush}" BorderThickness="0" CornerRadius="6"
                                             FocusVisualPrimaryBrush="{StaticResource AccentStrongBrush}" FocusVisualSecondaryBrush="{StaticResource AccentSoftBrush}"
                                             Click="OpenAuthorizationButton_Click" Visibility="Collapsed"
                                             AutomationProperties.AutomationId="OpenAuthorizationButton">
                                         <StackPanel Orientation="Horizontal" Spacing="9" HorizontalAlignment="Center">
-                                            <FontIcon Glyph="&#xE8A7;" FontFamily="Segoe Fluent Icons" FontSize="15" VerticalAlignment="Center" />
+                                            <FontIcon Glyph="&#xE8A7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
                                             <TextBlock x:Name="OpenAuthorizationText" Text="Open authorization page" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
@@ -401,7 +422,7 @@
                                             FocusVisualPrimaryBrush="{StaticResource AccentBrush}" FocusVisualSecondaryBrush="{StaticResource AccentSoftBrush}" Click="AccountActionButton_Click" Visibility="Collapsed"
                                             AutomationProperties.AutomationId="AccountActionButton">
                                         <StackPanel Orientation="Horizontal" Spacing="9" HorizontalAlignment="Center">
-                                            <FontIcon x:Name="AccountActionIcon" Glyph="&#xE774;" FontFamily="Segoe Fluent Icons" FontSize="15" VerticalAlignment="Center" />
+                                            <FontIcon x:Name="AccountActionIcon" Glyph="&#xE774;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" VerticalAlignment="Center" />
                                             <TextBlock x:Name="AccountActionText" Text="使用网站账号登录" TextWrapping="Wrap" TextAlignment="Center" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
@@ -411,23 +432,30 @@
                         <!-- 「更新」面板已拆成独立控件：版本 / 状态 / 更新日志预览 / 动作都在 UpdatePane 里，
                              与此处只保留一个宿主，避免文案与状态在这里再散落一份。 -->
                         <local:UpdatePane x:Name="UpdateControl" Grid.Row="1" Visibility="Collapsed" />
+                        <local:PluginsPane x:Name="PluginsControl" Grid.Row="1" Visibility="Collapsed" />
                         <ScrollViewer x:Name="AboutScrollViewer" Grid.Row="1" Visibility="Collapsed" IsTabStop="False"
                                       VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,0,8,0">
+                                      Padding="0,0,18,0">
                             <StackPanel x:Name="AboutContent" Spacing="14" Padding="3,4,12,18">
                                 <StackPanel.RenderTransform><TranslateTransform x:Name="AboutTranslation" /></StackPanel.RenderTransform>
-                                <Border x:Name="AboutVersionCard" Style="{StaticResource AppearanceCardStyle}" Padding="20,18">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="LAUNCHER VI" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentStrongBrush}" />
-                                        <TextBlock Text="Launcher VI" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource TitleBrush}" />
-                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <Border x:Name="AboutVersionCard" Style="{StaticResource AppearanceCardStyle}" Padding="22,18">
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="LAUNCHER VI" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentStrongBrush}" />
+                                            <TextBlock Text="Launcher VI" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource TitleBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                             <TextBlock x:Name="AboutVersionLabel" FontSize="13" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
-                                            <Border Background="{StaticResource AccentSoftBrush}" Padding="9,4" CornerRadius="4">
+                                            <Border x:Name="AboutVersionBadge" Background="{StaticResource AccentSoftBrush}" Padding="10,5" CornerRadius="4">
                                                 <TextBlock x:Name="AboutVersionValue" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource OnAccentSoftBrush}"
                                                            TextWrapping="Wrap" AutomationProperties.AutomationId="AboutVersionValue" />
                                             </Border>
                                         </StackPanel>
-                                    </StackPanel>
+                                    </Grid>
                                 </Border>
                                 <!-- 创作者与贡献者：名单来自 GitHub contributors，缓存一天。 -->
                                 <StackPanel x:Name="AboutPeopleHost" Spacing="10" AutomationProperties.AutomationId="AboutPeopleHost" />
@@ -437,7 +465,7 @@
                         </ScrollViewer>
                         <ScrollViewer x:Name="PersonalizationScrollViewer" Grid.Row="1" Visibility="Collapsed" IsTabStop="False"
                                       VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,0,8,0">
+                                      Padding="0,0,18,0">
                             <StackPanel x:Name="PersonalizationContent" Spacing="14" Padding="3,4,12,12">
                                 <StackPanel.RenderTransform><TranslateTransform x:Name="PersonalizationTranslation" /></StackPanel.RenderTransform>
                                 <!-- 页面说明只呈现官网文案（词条缺失时整行隐藏），不作为可设置项。 -->
@@ -477,6 +505,21 @@
                                         <TextBlock x:Name="WindowStyleLabel" Style="{StaticResource AppearanceLabelStyle}"/>
                                         <ComboBox x:Name="WindowStyleComboBox" Grid.Column="1" Style="{StaticResource AppearanceComboBoxStyle}" SelectionChanged="WindowStyleComboBox_SelectionChanged" AutomationProperties.AutomationId="WindowStyleComboBox">
                                             <ComboBoxItem Tag="Windows10"/><ComboBoxItem Tag="Windows11"/>
+                                        </ComboBox>
+                                    </Grid>
+                                </Border>
+                                <Border x:Name="MotionEffectsCard" Style="{StaticResource AppearanceCardStyle}">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="168"/></Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock x:Name="MotionEffectsLabel" Style="{StaticResource AppearanceLabelStyle}"/>
+                                            <TextBlock x:Name="MotionEffectsDescription" FontSize="12" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <ComboBox x:Name="MotionEffectsComboBox" Grid.Column="1" Style="{StaticResource AppearanceComboBoxStyle}"
+                                                  SelectionChanged="MotionEffectsComboBox_SelectionChanged"
+                                                  AutomationProperties.AutomationId="MotionEffectsSelector">
+                                            <ComboBoxItem Tag="Full"/><ComboBoxItem Tag="Speed"/>
                                         </ComboBox>
                                     </Grid>
                                 </Border>
@@ -599,17 +642,17 @@
                 <Border x:Name="NavigationSurface" Grid.RowSpan="2">
                     <Border.Background><AcrylicBrush x:Name="PaneAcrylic" TintColor="#FF16121A" TintOpacity="0.86" TintLuminosityOpacity="0.90" FallbackColor="#F216121A" /></Border.Background>
                 </Border>
-                <Grid x:Name="PaneHeader" Margin="16,11,14,6">
+                <Grid x:Name="PaneHeader" Margin="18,18,16,10">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <Button x:Name="BackButton" Width="36" Height="36" Margin="0,0,10,0" Padding="0"
+                    <Button x:Name="BackButton" Width="34" Height="34" Margin="0,0,12,0" Padding="0"
                             Background="Transparent" BorderThickness="0" Foreground="{StaticResource MutedBrush}"
-                            CornerRadius="8" UseSystemFocusVisuals="False"
+                            CornerRadius="17" UseSystemFocusVisuals="False"
                             AutomationProperties.Name="返回" AutomationProperties.AutomationId="SettingsBackButton"
                             Click="BackButton_Click">
-                        <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons" FontSize="15" />
+                        <FontIcon Glyph="&#xE72B;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="15" />
                     </Button>
-                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
-                        <TextBlock x:Name="PaneHeading" Text="设置" FontSize="22" FontWeight="Bold" Foreground="{StaticResource TitleBrush}" />
+                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                        <TextBlock x:Name="PaneHeading" Text="设置" FontSize="24" FontWeight="Bold" Foreground="{StaticResource TitleBrush}" />
                         <Border x:Name="HeadingAccent" Height="3" Width="30" HorizontalAlignment="Left" Background="{StaticResource AccentBrush}" CornerRadius="2" />
                     </StackPanel>
                 </Grid>
@@ -617,7 +660,7 @@
                     <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                     <ScrollViewer Grid.Row="0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto" IsTabStop="False">
-                        <StackPanel x:Name="CategoryList" Spacing="1" Margin="2,0,8,2" XYFocusKeyboardNavigation="Enabled">
+                        <StackPanel x:Name="CategoryList" Spacing="1" Margin="2,0,18,2" XYFocusKeyboardNavigation="Enabled">
                             <TextBlock x:Name="CategoryGroupBasics" Style="{StaticResource CategoryGroupStyle}" Margin="8,0,0,0" />
                             <Button x:Name="GeneralButton" Tag="general" Click="CategoryButton_Click" AutomationProperties.Name="通用" AutomationProperties.AutomationId="SettingsGeneralButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
@@ -669,7 +712,7 @@
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="LaunchParamsMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="LaunchParamsIcon" Grid.Column="1" Glyph="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="LaunchParamsIcon" Grid.Column="1" Glyph="&#xE9E9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="LaunchParamsText" Grid.Column="2" Text="启动参数" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <FontIcon x:Name="LaunchParamsChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
@@ -687,7 +730,7 @@
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                     <Border x:Name="RepositoryMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
-                                    <FontIcon x:Name="RepositoryIcon" Grid.Column="1" Glyph="&#xE8B7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <FontIcon x:Name="RepositoryIcon" Grid.Column="1" Glyph="&#xE7B8;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="RepositoryText" Grid.Column="2" Text="仓库" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <FontIcon x:Name="RepositoryChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
@@ -711,6 +754,15 @@
                                     <FontIcon x:Name="UpdatesChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
+                            <Button x:Name="PluginsButton" Tag="pluginsSection" Click="CategoryButton_Click" AutomationProperties.Name="插件" AutomationProperties.AutomationId="SettingsPluginsButton" Style="{StaticResource CategoryButtonStyle}">
+                                <Grid ColumnSpacing="9">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Border x:Name="PluginsMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
+                                    <FontIcon x:Name="PluginsIcon" Grid.Column="1" Glyph="&#xEA86;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="PluginsText" Grid.Column="2" Text="插件" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <FontIcon x:Name="PluginsChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                </Grid>
+                            </Button>
                             <Button x:Name="AboutButton" Tag="about" Click="CategoryButton_Click" AutomationProperties.Name="关于" AutomationProperties.AutomationId="SettingsAboutButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -722,11 +774,6 @@
                             </Button>
                         </StackPanel>
                     </ScrollViewer>
-                    <StackPanel x:Name="NavigationFooter" Grid.Row="1" Margin="8,4,8,2" Spacing="2">
-                        <Border Height="1" Margin="0,0,4,5" Background="{StaticResource LineBrush}" />
-                        <TextBlock Text="LAUNCHER VI" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource AccentStrongBrush}" />
-                        <TextBlock x:Name="SidebarVersionValue" FontSize="11" Foreground="{StaticResource MutedBrush}" />
-                    </StackPanel>
                 </Grid>
             </Grid>
         </Border>

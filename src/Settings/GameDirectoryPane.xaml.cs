@@ -117,9 +117,28 @@ public sealed partial class GameDirectoryPane : UserControl
         ClearOnVersionToggle.IsOn = settings.Precompile.ClearOnVersionChange;
         DataDirBox.Text = LauncherPaths.DataDir;
         _loading = false;
+        UpdateStorageAvailability();
         UpdateValidation();
         UpdateDetected();
         UpdateCacheSize();
+    }
+
+    /// <summary>
+    /// 「仓库位置 / 着色器位置」只有在选过游戏目录之后才有意义：没选时两项灰掉、不可编辑，
+    /// 占位文字也换成「尚未设置」，免得看着像已经有一份默认路径（那两份默认位置是从游戏目录
+    /// 推出来的，见 <see cref="LauncherSettings.DefaultDeployRootFor"/> / DefaultShaderRootFor）。
+    /// </summary>
+    private void UpdateStorageAvailability()
+    {
+        bool chosen = LauncherRuntime.HasGameDirectory;
+        string unset = _loc("gameDirStatusUnset");
+        PortsDirBox.IsEnabled = chosen;
+        PortsBrowseButton.IsEnabled = chosen;
+        ShaderDirBox.IsEnabled = chosen;
+        ShaderBrowseButton.IsEnabled = chosen;
+        PortsDirBox.PlaceholderText = chosen ? _loc("gameDirRepoPlaceholder") : unset;
+        ShaderDirBox.PlaceholderText = chosen ? _loc("gameDirShaderPlaceholder") : unset;
+        StorageHint.Text = chosen ? _loc("gameDirStorageHint") : _loc("gameDirStorageNeedGame");
     }
 
     private static void SelectByValue(ComboBox selector, string value)
@@ -373,22 +392,22 @@ public sealed partial class GameDirectoryPane : UserControl
         if (_loading)
             return;
         string cleaned = (value ?? string.Empty).Trim();
-        var settings = LauncherRuntime.Settings;
         if (cleaned.Length > 0 && !Directory.Exists(cleaned))
         {
             ScanStatus.Text = _loc("gameDirStatusMissing");
             return;
         }
-        settings.GameDir = cleaned;
-        settings.GameExe = cleaned.Length > 0 ? LauncherScan.GameExeName : string.Empty;
-        LauncherRuntime.Save();
+        // 落盘 + 回填默认存储位置都走同一个入口：选了目录就把「仓库位置 / 着色器位置」里
+        // 还没设过的两项定位到游戏目录下（用户改过的不动），然后整页刷新一次把新值显示出来。
+        LauncherRuntime.SelectGameDirectory(cleaned);
         ScanStatus.Text = string.Empty;
-        UpdateValidation();
+        Refresh();
     }
 
     private void PortsDirBox_LostFocus(object sender, RoutedEventArgs args)
     {
-        if (_loading)
+        // 没选游戏目录时这一项是禁用的：值本来就是空，别去建目录、也别报错。
+        if (_loading || !LauncherRuntime.HasGameDirectory)
             return;
         string cleaned = (PortsDirBox.Text ?? string.Empty).Trim();
         if (cleaned.Length > 0)
@@ -421,7 +440,8 @@ public sealed partial class GameDirectoryPane : UserControl
 
     private void ShaderDirBox_LostFocus(object sender, RoutedEventArgs args)
     {
-        if (_loading)
+        // 同上：没选游戏目录时这一项是禁用的，空值是正常状态，不建目录也不报错。
+        if (_loading || !LauncherRuntime.HasGameDirectory)
             return;
         string cleaned = (ShaderDirBox.Text ?? string.Empty).Trim();
         if (cleaned.Length > 0)
@@ -577,7 +597,6 @@ public sealed partial class GameDirectoryPane : UserControl
             To = 1,
             Duration = TimeSpan.FromMilliseconds(230),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(fade, PaneBody);
         Storyboard.SetTargetProperty(fade, "Opacity");
@@ -587,7 +606,6 @@ public sealed partial class GameDirectoryPane : UserControl
             To = 0,
             Duration = TimeSpan.FromMilliseconds(290),
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            EnableDependentAnimation = true,
         };
         Storyboard.SetTarget(move, PaneMotion);
         Storyboard.SetTargetProperty(move, "Y");
