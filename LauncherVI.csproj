@@ -56,9 +56,7 @@
     <None Update="assets/launcher-vi.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="assets/themeplayer/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- 插件是可拖入的：plugins/ 下的一切随 exe 一起发布。源码目录和构建残留不属于插件。 -->
-    <None Include="plugins/**/*"
-          Exclude="plugins/**/src/**;plugins/**/bin/**;plugins/**/obj/**;plugins/**/runtimes/**;plugins/**/win-x64/**;plugins/**/*.pri;plugins/**/*.pdb;plugins/**/Microsoft.Web.WebView2.*;plugins/**/Microsoft.Windows.SDK.NET.dll;plugins/**/WinRT.Runtime.dll"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="plugins/**/*" Exclude="plugins/**/src/**;plugins/**/bin/**;plugins/**/obj/**;plugins/**/runtimes/**;plugins/**/win-x64/**;plugins/**/*.pri;plugins/**/*.pdb;plugins/**/Microsoft.Web.WebView2.*;plugins/**/Microsoft.Windows.SDK.NET.dll;plugins/**/WinRT.Runtime.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!--
       The JSON payloads are embedded gzip-compressed. Shipping them as plain text
       made the assembly look like a script dropper to static heuristic scanners
@@ -72,17 +70,13 @@
     <EmbeddedResource Include="Resources/compiled/adapters.json.gz" LogicalName="LauncherVI.Engine.adapters.json" />
     <EmbeddedResource Include="Resources/compiled/seed-dashboard.json.gz" LogicalName="LauncherVI.Engine.seed-dashboard.json" />
     <None Update="Resources/seed/icons/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Update="Register-LauncherProtocol.ps1;Unregister-LauncherProtocol.ps1"
-          CopyToOutputDirectory="PreserveNewest"
-          CopyToPublishDirectory="PreserveNewest" />
+    <None Update="Register-LauncherProtocol.ps1;Unregister-LauncherProtocol.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260710003" />
     <!-- 插件契约。插件只引用这个程序集，不引用启动器。 -->
     <ProjectReference Include="LauncherVI.PluginApi/LauncherVI.PluginApi.csproj" GlobalPropertiesToRemove="WindowsAppSDKSelfContained;LauncherSelfContained;PublishDir;RuntimeIdentifier;SelfContained;Platform" />
     <!-- 内置插件随主项目一起构建；只构建，不把它的输出当成程序集引用。 -->
-    <ProjectReference Include="plugins/com.launcher.canvas/src/LauncherV.Canvas.csproj"
-                      ReferenceOutputAssembly="false" Private="false" />
-    <ProjectReference Include="plugins/com.launcher.danmaku/src/LauncherV.Danmaku.csproj"
-                      ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="plugins/com.launcher.canvas/src/LauncherV.Canvas.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="plugins/com.launcher.danmaku/src/LauncherV.Danmaku.csproj" ReferenceOutputAssembly="false" Private="false" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinUIAnalyzer" Version="0.8.0" PrivateAssets="all" />
     <ProjectReference Include="InfoHost/LauncherVI.InfoHost.csproj" ReferenceOutputAssembly="false" Private="false" GlobalPropertiesToRemove="PublishDir;RuntimeIdentifier;SelfContained;Platform" />
     <ProjectReference Include="Updates/LauncherVI.Updates.csproj" />
@@ -94,17 +88,14 @@
     checked in so a build works without PowerShell, but regenerating them here means
     editing a JSON source can never silently ship a stale embedded resource.
   -->
-  <Target Name="CompressEmbeddedResources" BeforeTargets="PrepareForBuild;AssignTargetPaths"
-          Condition="Exists('$(MSBuildProjectDirectory)/tools/Compress-Resources.ps1')">
+  <Target Name="CompressEmbeddedResources" BeforeTargets="PrepareForBuild;AssignTargetPaths" Condition="Exists('$(MSBuildProjectDirectory)/tools/Compress-Resources.ps1')">
     <!-- 优先 PowerShell 7（pwsh），没有就退回 Windows PowerShell；两者都找不到时构建立刻失败，
          免得又出现“字符串改了但嵌入资源没更新”的静默坑。 -->
     <PropertyGroup>
       <LauncherPowerShell Condition="'$(LauncherPowerShell)' == '' and Exists('C:\Program Files\PowerShell\7\pwsh.exe')">C:\Program Files\PowerShell\7\pwsh.exe</LauncherPowerShell>
       <LauncherPowerShell Condition="'$(LauncherPowerShell)' == ''">powershell.exe</LauncherPowerShell>
     </PropertyGroup>
-    <Exec Command="&quot;$(LauncherPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\tools\Compress-Resources.ps1&quot; -Root &quot;$(MSBuildProjectDirectory)&quot;"
-          StandardOutputImportance="low"
-          StandardErrorImportance="low" />
+    <Exec Command="&quot;$(LauncherPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\tools\Compress-Resources.ps1&quot; -Root &quot;$(MSBuildProjectDirectory)&quot;" StandardOutputImportance="low" StandardErrorImportance="low" />
   </Target>
 
   <!--
@@ -124,15 +115,11 @@
   </PropertyGroup>
   <Target Name="PublishLauncherInfoHost">
     <RemoveDir Directories="$(LauncherInfoHostPublishDir)" />
-    <MSBuild Projects="$(MSBuildThisFileDirectory)InfoHost/LauncherVI.InfoHost.csproj"
-             Targets="Publish"
-             RemoveProperties="OutDir;RuntimeIdentifier;SelfContained"
-             Properties="Configuration=$(Configuration);Platform=x64;RuntimeIdentifier=win-x64;LauncherSelfContained=$(LauncherSelfContained);PublishDir=$(LauncherInfoHostPublishDir)" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)InfoHost/LauncherVI.InfoHost.csproj" Targets="Publish" RemoveProperties="OutDir;RuntimeIdentifier;SelfContained" Properties="Configuration=$(Configuration);Platform=x64;RuntimeIdentifier=win-x64;LauncherSelfContained=$(LauncherSelfContained);PublishDir=$(LauncherInfoHostPublishDir)" />
   </Target>
   <Target Name="CopyLauncherInfoHostToBuild" AfterTargets="Build" DependsOnTargets="PublishLauncherInfoHost">
     <RemoveDir Directories="$(OutDir)info-host" />
-    <Exec Command="&quot;$(LauncherPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(LauncherInfoHostPublishScript)&quot; -Source &quot;$(LauncherInfoHostPublishDir.TrimEnd('\'))&quot; -Destination &quot;$(OutDir.TrimEnd('\'))&quot; -AllowExistingMismatch"
-          StandardOutputImportance="low" />
+    <Exec Command="&quot;$(LauncherPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(LauncherInfoHostPublishScript)&quot; -Source &quot;$(LauncherInfoHostPublishDir.TrimEnd('\'))&quot; -Destination &quot;$(OutDir.TrimEnd('\'))&quot; -AllowExistingMismatch" StandardOutputImportance="low" />
   </Target>
   <Target Name="CopyLauncherInfoHostToPublish" AfterTargets="Publish" DependsOnTargets="PublishLauncherUpdateHelper;PublishLauncherInfoHost">
     <ItemGroup>
@@ -148,13 +135,10 @@
     <Error Condition="!Exists('$(PublishDir)%(_RequiredHelperFile.Identity)')" Text="Shared updater dependency missing from publish output: %(_RequiredHelperFile.Identity)" />
     <!-- 旧布局留下的 info-host\ 目录：新布局不用它了，留着就是一份 210 MB 的死重量。 -->
     <RemoveDir Directories="$(PublishDir)info-host" />
-    <Exec Command="&quot;$(LauncherPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(LauncherInfoHostPublishScript)&quot; -Source &quot;$(LauncherInfoHostPublishDir.TrimEnd('\'))&quot; -Destination &quot;$(PublishDir.TrimEnd('\'))&quot;"
-          StandardOutputImportance="low" />
+    <Exec Command="&quot;$(LauncherPowerShell)&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(LauncherInfoHostPublishScript)&quot; -Source &quot;$(LauncherInfoHostPublishDir.TrimEnd('\'))&quot; -Destination &quot;$(PublishDir.TrimEnd('\'))&quot;" StandardOutputImportance="low" />
   </Target>
   <Target Name="PublishLauncherUpdateHelper" AfterTargets="Build">
-    <MSBuild Projects="$(MSBuildThisFileDirectory)Updates/UpdateHelper/UpdateHelper.csproj"
-             Targets="GetLauncherHelperPayload" RemoveProperties="OutDir;PublishDir"
-             Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;UpdateTrustConfigurationFile=$(UpdateTrustConfigurationFile)">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)Updates/UpdateHelper/UpdateHelper.csproj" Targets="GetLauncherHelperPayload" RemoveProperties="OutDir;PublishDir" Properties="Configuration=$(Configuration);RuntimeIdentifier=win-x64;UpdateTrustConfigurationFile=$(UpdateTrustConfigurationFile)">
       <Output TaskParameter="TargetOutputs" ItemName="_LauncherHelperPayload" />
     </MSBuild>
     <Copy SourceFiles="@(_LauncherHelperPayload)" DestinationFiles="@(_LauncherHelperPayload->'$(OutDir)%(RelativePath)')" SkipUnchangedFiles="true" />
@@ -175,11 +159,8 @@
     <ItemGroup>
       <_WebView2CoreX64 Include="$(_Wv2Root)microsoft.web.webview2\*\runtimes\win-x64\native_uap\Microsoft.Web.WebView2.Core.dll" />
     </ItemGroup>
-    <Copy SourceFiles="@(_WebView2CoreX64)"
-          DestinationFiles="@(_WebView2CoreX64->'$(OutDir)Microsoft.Web.WebView2.Core.dll')"
-          SkipUnchangedFiles="true" Condition="'@(_WebView2CoreX64)' != ''" />
-    <Warning Condition="'@(_WebView2CoreX64)' == ''"
-             Text="没有在 NuGet 缓存里找到 win-x64 的 Microsoft.Web.WebView2.Core.dll（查找根：'$(_Wv2Root)'）；主题渲染会在 64 位进程里失败。" />
+    <Copy SourceFiles="@(_WebView2CoreX64)" DestinationFiles="@(_WebView2CoreX64->'$(OutDir)Microsoft.Web.WebView2.Core.dll')" SkipUnchangedFiles="true" Condition="'@(_WebView2CoreX64)' != ''" />
+    <Warning Condition="'@(_WebView2CoreX64)' == ''" Text="没有在 NuGet 缓存里找到 win-x64 的 Microsoft.Web.WebView2.Core.dll（查找根：'$(_Wv2Root)'）；主题渲染会在 64 位进程里失败。" />
   </Target>
   <Target Name="PinWebView2CoreToX64OnPublish" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' == ''">
     <PropertyGroup>
@@ -190,9 +171,7 @@
     <ItemGroup>
       <_WebView2CoreX64Publish Include="$(_Wv2RootPublish)microsoft.web.webview2\*\runtimes\win-x64\native_uap\Microsoft.Web.WebView2.Core.dll" />
     </ItemGroup>
-    <Copy SourceFiles="@(_WebView2CoreX64Publish)"
-          DestinationFiles="@(_WebView2CoreX64Publish->'$(PublishDir)Microsoft.Web.WebView2.Core.dll')"
-          SkipUnchangedFiles="true" Condition="'@(_WebView2CoreX64Publish)' != ''" />
+    <Copy SourceFiles="@(_WebView2CoreX64Publish)" DestinationFiles="@(_WebView2CoreX64Publish->'$(PublishDir)Microsoft.Web.WebView2.Core.dll')" SkipUnchangedFiles="true" Condition="'@(_WebView2CoreX64Publish)' != ''" />
   </Target>
 
   <!--
@@ -212,18 +191,14 @@
        physical folder is assets\; both can reach the single-file bundler with the
        same relative path. The icon is already embedded in the PE, so drop it from
        the bundle payload. -->
-  <Target Name="ExcludeAppIconFromSingleFileBundle" BeforeTargets="_ComputeFilesToBundle"
-          Condition="'$(PublishSingleFile)' == 'true'">
+  <Target Name="ExcludeAppIconFromSingleFileBundle" BeforeTargets="_ComputeFilesToBundle" Condition="'$(PublishSingleFile)' == 'true'">
     <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
-                             Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'launcher-vi.ico'" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)' == 'launcher-vi.ico'" />
     </ItemGroup>
   </Target>
-  <Target Name="ExcludeAppIconFromBundlePayload" AfterTargets="PrepareForBundle" BeforeTargets="GenerateSingleFileBundle"
-          Condition="'$(PublishSingleFile)' == 'true'">
+  <Target Name="ExcludeAppIconFromBundlePayload" AfterTargets="PrepareForBundle" BeforeTargets="GenerateSingleFileBundle" Condition="'$(PublishSingleFile)' == 'true'">
     <ItemGroup>
-      <FilesToBundle Remove="@(FilesToBundle)"
-                     Condition="'%(FilesToBundle.Filename)%(FilesToBundle.Extension)' == 'launcher-vi.ico'" />
+      <FilesToBundle Remove="@(FilesToBundle)" Condition="'%(FilesToBundle.Filename)%(FilesToBundle.Extension)' == 'launcher-vi.ico'" />
     </ItemGroup>
   </Target>
 
@@ -233,13 +208,11 @@
     0.2.1.2 那次就是这么发出去的（打包脚本指到了框架依赖的输出目录）。
     发布结束时按文件挡一次，缺了就让构建失败，别再靠体积猜。
   -->
-  <Target Name="VerifySelfContainedPublish" AfterTargets="Publish"
-          Condition="'$(LauncherSelfContained)' == 'true' and '$(MSBuildProjectName)' == 'LauncherVI'">
+  <Target Name="VerifySelfContainedPublish" AfterTargets="Publish" Condition="'$(LauncherSelfContained)' == 'true' and '$(MSBuildProjectName)' == 'LauncherVI'">
     <ItemGroup>
       <_SelfContainedRequired Include="hostfxr.dll;coreclr.dll;hostpolicy.dll;Microsoft.WindowsAppRuntime.dll;Microsoft.UI.Xaml.dll;Microsoft.WindowsAppRuntime.pri" />
     </ItemGroup>
-    <Error Condition="!Exists('$(PublishDir)%(_SelfContainedRequired.Identity)')"
-           Text="自包含发布缺少 %(_SelfContainedRequired.Identity)（$(PublishDir)）：这份产物装到没有 Windows App Runtime 的机器上会弹「无法加载 Windows App Runtime 1.8」。" />
+    <Error Condition="!Exists('$(PublishDir)%(_SelfContainedRequired.Identity)')" Text="自包含发布缺少 %(_SelfContainedRequired.Identity)（$(PublishDir)）：这份产物装到没有 Windows App Runtime 的机器上会弹「无法加载 Windows App Runtime 1.8」。" />
   </Target>
 
   <Target Name="InstallNativeRuntimeBootstrap" AfterTargets="CopyLauncherInfoHostToPublish" Condition="'$(SelfContained)' == 'true' and '$(RuntimeIdentifier)' == 'win-x64' and '$(LauncherSkipNativeBootstrap)' != 'true'">

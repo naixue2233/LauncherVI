@@ -83,8 +83,9 @@ public sealed partial class MainWindow
         if (!solid && fullEffects && hasCustomBackdropImage)
         {
             _settingsRailAcrylic ??= new AcrylicBrush();
-            double targetTintOpacity = _palette.IsDark ? 0.78 : 0.76;
-            double targetLuminosity = _palette.IsDark ? 0.84 : 0.90;
+            // 液态玻璃档按 HIG 常规档把填充降到 66%：侧栏是功能层，玻璃要透出背后的壁纸。
+            double targetTintOpacity = LauncherGlass.Active ? 0.66 : _palette.IsDark ? 0.78 : 0.76;
+            double targetLuminosity = LauncherGlass.Active ? 0.78 : _palette.IsDark ? 0.84 : 0.90;
             var fallback = LauncherPalette.WithAlpha(_palette.Surface, _palette.IsDark ? (byte)216 : (byte)224);
             if (_settingsRailAcrylic.TintColor != _palette.Surface)
                 _settingsRailAcrylic.TintColor = _palette.Surface;
@@ -108,12 +109,16 @@ public sealed partial class MainWindow
         {
             // Let the window's hardware-composited DesktopAcrylic / Mica shine cleanly through a
             // tinted translucent surface (matching TitleBar) with zero in-app Acrylic flicker.
-            byte alpha = _appearance.Material switch
-            {
-                AppearanceMaterial.AcrylicThin => _palette.IsDark ? (byte)132 : (byte)148,
-                AppearanceMaterial.AcrylicBase => _palette.IsDark ? (byte)160 : (byte)176,
-                _ => _palette.IsDark ? (byte)172 : (byte)188
-            };
+            // 液态玻璃档再压一档：118 / 134 接近 HIG 的常规档填充，比 Win11 档的 172 / 188 明显更透，
+            // 但仍走半透明实色而不是 in-app 亚克力——切主题时不会闪合成层。
+            byte alpha = LauncherGlass.Active
+                ? _palette.IsDark ? (byte)118 : (byte)134
+                : _appearance.Material switch
+                {
+                    AppearanceMaterial.AcrylicThin => _palette.IsDark ? (byte)132 : (byte)148,
+                    AppearanceMaterial.AcrylicBase => _palette.IsDark ? (byte)160 : (byte)176,
+                    _ => _palette.IsDark ? (byte)172 : (byte)188
+                };
             surfaceColor = LauncherPalette.WithAlpha(_palette.Surface, alpha);
         }
 
@@ -136,7 +141,11 @@ public sealed partial class MainWindow
         var focusPrimary = (Brush)Root.Resources["FocusBrush"];
         var focusSecondary = (Brush)(_highContrast ? Root.Resources["FocusHaloBrush"] : Root.Resources["BadgeBrush"]);
 
-        SettingsRailBorder.BorderBrush = lineBrush;
+        SettingsRailBorder.BorderBrush = LauncherGlass.Active
+            ? LauncherGlass.EdgeStroke(_palette.IsDark)
+            : lineBrush;
+        // 主界面右侧的设置轨道也是玻璃：给它一层浅投影，和设置面板里的导航栏同一层次。
+        LauncherGlass.Elevate(SettingsRailBorder, 16f, Root);
         SettingsRailButton.Foreground = railForeground;
         SettingsRailButton.FocusVisualPrimaryBrush = focusPrimary;
         SettingsRailButton.FocusVisualSecondaryBrush = focusSecondary;

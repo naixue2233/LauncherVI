@@ -27,6 +27,11 @@
             <SolidColorBrush x:Key="FocusHaloBrush" Color="#F8F5F8" />
             <SolidColorBrush x:Key="BadgeBrush" Color="#FCE4EE" />
             <SolidColorBrush x:Key="BadgeLabelBrush" Color="#B1255C" />
+            <!-- 菜单玻璃：MenuFlyout 的弹出层按主题资源画底色，这里给它一支可随时改色的亚克力
+                 和一条高光描边；主题上来时由 MainWindow.ApplyTitleBarSurface 按调色板重算。 -->
+            <AcrylicBrush x:Key="MenuGlassBrush" TintColor="#FFFFFF" TintOpacity="0.66"
+                          TintLuminosityOpacity="0.78" FallbackColor="#F7FFFFFF" />
+            <SolidColorBrush x:Key="MenuGlassStrokeBrush" Color="#3DFFFFFF" />
             <!-- Opaque hover/pressed template for solid surface shell pills so WinUI's default
                  semi-transparent PointerOver brush never leaks window Acrylic through the button. -->
             <ControlTemplate x:Key="SolidSurfaceButtonTemplate" TargetType="Button">
@@ -326,7 +331,8 @@
                                 </StackPanel>
                             </Grid>
                             <Button.Flyout>
-                                <MenuFlyout x:Name="GreetingAvatarMenu" Placement="TopEdgeAlignedLeft" Opening="GreetingAvatarMenu_Opening">
+                                <MenuFlyout x:Name="GreetingAvatarMenu" Placement="TopEdgeAlignedLeft"
+                                            Opening="GreetingAvatarMenu_Opening">
                                     <MenuFlyoutItem x:Name="GreetingSignInItem" Click="GreetingSignInItem_Click" AutomationProperties.AutomationId="GreetingSignInItem">
                                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" /></MenuFlyoutItem.Icon>
                                     </MenuFlyoutItem>

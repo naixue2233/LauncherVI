@@ -34,9 +34,10 @@ public sealed partial class MainWindow
     private void ApplyCornerRadii(bool rounded)
     {
         // ① 资源级：写进 Application.Resources 才不会随 RequestedTheme 重解析而丢。
+        //    液态玻璃档把设计值乘上玻璃系数：原生控件走资源，也跟着同一条曲线变圆。
         var resources = Application.Current.Resources;
-        resources["ControlCornerRadius"] = new CornerRadius(rounded ? ControlDesignCornerRadius : 0);
-        resources["OverlayCornerRadius"] = new CornerRadius(rounded ? OverlayDesignCornerRadius : 0);
+        resources["ControlCornerRadius"] = new CornerRadius(rounded ? LauncherGlass.Radius(ControlDesignCornerRadius) : 0);
+        resources["OverlayCornerRadius"] = new CornerRadius(rounded ? LauncherGlass.Radius(OverlayDesignCornerRadius) : 0);
 
         // ② 代码里显式设过的圆角：原值用常量登记，不去读控件当时的值（那一刻可能已经被折成 0）。
         ApplyDesignCornerRadius(SettingsButton, Control.CornerRadiusProperty,
@@ -70,9 +71,11 @@ public sealed partial class MainWindow
         //    直角之后它和 74 高的启动 / 画面参数按钮上下错开、左右间距也不等了。
         ApplySquareDockAlignment(rounded);
 
-        LauncherLog.Write("appearance", rounded
-            ? $"窗口风格：Win11（圆角）· 同步 {_cornerRadiiSynced} 个圆角元素{CornerRadiusProbe()}"
-            : $"窗口风格：Win10（全部直角）· 同步 {_cornerRadiiSynced} 个圆角元素{CornerRadiusProbe()}");
+        LauncherLog.Write("appearance", LauncherGlass.Enabled
+            ? $"窗口风格：Liquid Glass（圆角 ×{LauncherGlass.RadiusScale:0.0}）· 同步 {_cornerRadiiSynced} 个圆角元素{CornerRadiusProbe()}"
+            : rounded
+                ? $"窗口风格：Win11（圆角）· 同步 {_cornerRadiiSynced} 个圆角元素{CornerRadiusProbe()}"
+                : $"窗口风格：Win10（全部直角）· 同步 {_cornerRadiiSynced} 个圆角元素{CornerRadiusProbe()}");
     }
 
     /// <summary>记下设计原值再按当前档位落值（实现见 <see cref="LauncherCornerStyle"/>）。</summary>

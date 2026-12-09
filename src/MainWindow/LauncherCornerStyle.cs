@@ -52,7 +52,7 @@ internal static class LauncherCornerStyle
         bool rounded)
     {
         Designs.AddOrUpdate(element, new Design(design));
-        SetRadius(element, property, rounded ? design : default);
+        SetRadius(element, property, rounded ? LauncherGlass.Radius(design) : default);
     }
 
     /// <summary>扫一棵子树（一整个面板、一整行卡片）。返回本次落值的元素个数。</summary>
@@ -152,7 +152,7 @@ internal static class LauncherCornerStyle
             Designs.Add(element, design);
         }
 
-        SetRadius(element, property, rounded ? design.Value : default);
+        SetRadius(element, property, rounded ? LauncherGlass.Radius(design.Value) : default);
         return 1;
     }
 

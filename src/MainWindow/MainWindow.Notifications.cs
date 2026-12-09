@@ -32,7 +32,7 @@ public sealed partial class MainWindow
             return;
 
         var theme = LauncherDialogTheme.FromPalette(_palette,
-            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+            _appearance.Rounded);
         var dialog = LauncherDialog.Create(xamlRoot, theme, title,
             LauncherDialog.Scroll(LauncherDialog.Text(detail, theme, monospace: true)),
             primaryButtonText: _text.Get("errorDialogCopy"),
@@ -82,7 +82,7 @@ public sealed partial class MainWindow
             return;
 
         var theme = LauncherDialogTheme.FromPalette(_palette,
-            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+            _appearance.Rounded);
         string body =
             _text.Get("gameCrashBody") + "\n" +
             string.Format(_text.Get("gameCrashReasonFormat"), reason, $"0x{exitCode:X8}") + "\n" +

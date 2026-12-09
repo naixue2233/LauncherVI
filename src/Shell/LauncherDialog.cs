@@ -69,14 +69,21 @@ internal static class LauncherDialog
         string? primaryButtonText = null, string? secondaryButtonText = null, string? closeButtonText = null,
         ContentDialogButton defaultButton = ContentDialogButton.Primary)
     {
+        // 液态玻璃档：弹窗是 HIG 里最典型的玻璃层（sheet / alert），背景换成亚克力、
+        // 边缘换成高光渐变、圆角按玻璃系数放大；其余档保持原来的实色面板。
+        bool glass = LauncherGlass.Active;
         var dialog = new ContentDialog
         {
             XamlRoot = root,
             RequestedTheme = theme.IsDark ? ElementTheme.Dark : ElementTheme.Light,
-            Background = new SolidColorBrush(theme.Surface),
-            BorderBrush = new SolidColorBrush(theme.Line),
+            Background = glass
+                ? LauncherGlass.Surface(theme.Surface, LauncherGlass.Variant.Regular)
+                : new SolidColorBrush(theme.Surface),
+            BorderBrush = glass
+                ? LauncherGlass.EdgeStroke(theme.IsDark)
+                : new SolidColorBrush(theme.Line),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(theme.Rounded ? 10 : 0),
+            CornerRadius = new CornerRadius(theme.Rounded ? LauncherGlass.Radius(10) : 0),
             Title = new TextBlock
             {
                 Text = title,
@@ -97,10 +104,11 @@ internal static class LauncherDialog
             dialog.CloseButtonText = closeButtonText;
 
         // 模板里的默认画刷不会因为我们给元素赋值就跟着变，这里直接覆盖模板用到的几个键。
+        // 玻璃档复用 dialog.Background 那个实例：模板再画一层同色实底会把玻璃压成实色。
         SolidColorBrush accent = new(theme.Accent);
         SolidColorBrush onAccent = new(theme.OnAccent);
-        dialog.Resources["ContentDialogBackground"] = new SolidColorBrush(theme.Surface);
-        dialog.Resources["ContentDialogBorderBrush"] = new SolidColorBrush(theme.Line);
+        dialog.Resources["ContentDialogBackground"] = dialog.Background;
+        dialog.Resources["ContentDialogBorderBrush"] = dialog.BorderBrush;
         dialog.Resources["ContentDialogTopOverlay"] = new SolidColorBrush(Colors.Transparent);
         dialog.Resources["ContentDialogSeparatorBorderBrush"] = new SolidColorBrush(theme.Line);
         dialog.Resources["AccentButtonBackground"] = accent;

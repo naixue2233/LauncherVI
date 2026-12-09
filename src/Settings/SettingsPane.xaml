@@ -606,7 +606,7 @@
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                                         <TextBlock x:Name="WindowStyleLabel" Style="{StaticResource AppearanceLabelStyle}"/>
                                         <ComboBox x:Name="WindowStyleComboBox" Grid.Column="1" Style="{StaticResource AppearanceComboBoxStyle}" SelectionChanged="WindowStyleComboBox_SelectionChanged" AutomationProperties.AutomationId="WindowStyleComboBox">
-                                            <ComboBoxItem Tag="Windows10"/><ComboBoxItem Tag="Windows11"/>
+                                            <ComboBoxItem Tag="Windows10"/><ComboBoxItem Tag="Windows11"/><ComboBoxItem Tag="LiquidGlass"/>
                                         </ComboBox>
                                     </Grid>
                                 </Border>
@@ -744,6 +744,10 @@
                 <Border x:Name="NavigationSurface" Grid.RowSpan="2">
                     <Border.Background><AcrylicBrush x:Name="PaneAcrylic" TintColor="#FF16121A" TintOpacity="0.86" TintLuminosityOpacity="0.90" FallbackColor="#F216121A" /></Border.Background>
                 </Border>
+                <!-- 液态玻璃档位下「标题 + 分类栏」整体是一块玻璃面板：边框与高度由 ApplyFloatingSurfaces /
+                     UpdateCategoryRailFrameHeight 按档位打开、收起；放在标题之前，标题与返回按钮才压在它上面。 -->
+                <Border x:Name="CategoryRailFrame" Grid.Row="0" Grid.RowSpan="2" Margin="10,4,10,8" CornerRadius="18"
+                        VerticalAlignment="Top" BorderThickness="0" Background="Transparent" IsHitTestVisible="False" />
                 <Grid x:Name="PaneHeader" Margin="16,10,14,4">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                     <Button x:Name="BackButton" Width="34" Height="34" Margin="0,0,10,0" Padding="0"
@@ -758,11 +762,12 @@
                         <Border x:Name="HeadingAccent" Height="3" Width="30" HorizontalAlignment="Left" Background="{StaticResource AccentBrush}" CornerRadius="2" />
                     </StackPanel>
                 </Grid>
+                <!-- 液态玻璃档位下分类栏自己也是一块玻璃面板：边框由 ApplyFloatingSurfaces 按档位打开或收起。 -->
                 <Grid x:Name="CategoryNavigation" Grid.Row="1" Margin="12,0,12,8">
                     <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                     <ScrollViewer Grid.Row="0" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                   VerticalScrollBarVisibility="Auto" IsTabStop="False">
-                        <StackPanel x:Name="CategoryList" Spacing="1" Margin="2,0,8,2" XYFocusKeyboardNavigation="Enabled">
+                        <StackPanel x:Name="CategoryList" Spacing="1" Margin="10,8,10,8" XYFocusKeyboardNavigation="Enabled">
                             <TextBlock x:Name="CategoryGroupBasics" Style="{StaticResource CategoryGroupStyle}" Margin="10,0,0,1" />
                             <Button x:Name="GeneralButton" Tag="general" Click="CategoryButton_Click" AutomationProperties.Name="通用" AutomationProperties.AutomationId="SettingsGeneralButton" Style="{StaticResource CategoryButtonStyle}">
                                 <Grid ColumnSpacing="9">

@@ -48,6 +48,11 @@ public sealed partial class SettingsPane : UserControl
     private readonly Border[] _appearanceCards;
     private readonly Control[] _generalAppearanceFields;
     private readonly Border[] _generalAppearanceCards;
+    private AcrylicBrush? _railGlass;
+    private SolidColorBrush? _cardSolid;
+    private AcrylicBrush? _selectionGlass;
+    private SolidColorBrush? _selectionEdge;
+    private SolidColorBrush? _selectionSolid;
     private Control? _returnFocus;
     private Func<string, string> _text = static key => key;
     private LauncherText? _launcherText;
@@ -100,6 +105,7 @@ public sealed partial class SettingsPane : UserControl
     public SettingsPane()
     {
         InitializeComponent();
+        SeedSelectionGlass();
         DashboardCardsSettingsControl.OptionsChanged += (_, args) => DashboardCardsChanged?.Invoke(this, args);
         ThemeStoreControl.PackInstalled += () => ThemePackStoreInstalled?.Invoke(this, EventArgs.Empty);
         ThemeStoreControl.SetActiveRequested += ThemeStoreSetActiveRequested;
@@ -185,6 +191,27 @@ public sealed partial class SettingsPane : UserControl
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
         AboutVersionValue.Text = LauncherBuildInfo.DisplayVersion;
         InitStorageCard();
+        // 分类栏玻璃框按内容高度收口：上限是导航区本身，窗口拉高时不往下拖出一片空框。
+        CategoryList.SizeChanged += (_, _) => UpdateCategoryRailFrameHeight();
+        CategoryNavigation.SizeChanged += (_, _) => UpdateCategoryRailFrameHeight();
+        PaneHeader.SizeChanged += (_, _) => UpdateCategoryRailFrameHeight();
+        Loaded += (_, _) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateCategoryRailFrameHeight);
+    }
+
+    /// <summary>
+    /// 把「标题 + 分类栏」那块玻璃框收到内容高度：窗格顶部起、列表末尾收，窗口再高也不拖到面板底部。
+    /// 用 TransformToVisual 取列表在窗格里的真实位置，不依赖各层 Margin 的累加假设。
+    /// </summary>
+    private void UpdateCategoryRailFrameHeight()
+    {
+        if (CategoryRailFrame is null || CategoryList is null) return;
+        if (CategoryRailFrame.Parent is not FrameworkElement host || host.ActualHeight <= 0) return;
+        if (CategoryList.ActualHeight <= 0) return;
+        Windows.Foundation.Point origin = CategoryList.TransformToVisual(host).TransformPoint(new Windows.Foundation.Point(0, 0));
+        double contentBottom = origin.Y + CategoryList.ActualHeight + CategoryList.Margin.Bottom;
+        double frameTop = CategoryRailFrame.Margin.Top;
+        double limit = host.ActualHeight - frameTop - CategoryRailFrame.Margin.Bottom;
+        CategoryRailFrame.Height = Math.Max(0, Math.Min(contentBottom + 8 - frameTop, limit));
     }
 
     public event EventHandler? Dismissed;
@@ -385,9 +412,18 @@ public sealed partial class SettingsPane : UserControl
         DetailPaneAcrylic.TintOpacity = highContrast ? 1 : palette.IsDark ? 0.88 : 0.88;
         DetailPaneAcrylic.TintLuminosityOpacity = highContrast ? 1 : palette.IsDark ? 0.92 : 0.96;
         DetailPaneAcrylic.FallbackColor = detailTint;
+        // 液态玻璃档只动两层：整窗压暗遮罩（清透档，它上面没有正文）和左侧导航（常规档）。
+        // 右侧详情区是内容层，HIG 明确不给内容铺玻璃——那块保持接近不透明，不然设置项文字
+        // 会被后面的壁纸 / 主题包播放拖花。Tune 只覆写不透明度，颜色仍由上面按深浅主题算。
+        LauncherGlass.Tune(BackdropAcrylic, LauncherGlass.Variant.Clear);
+        LauncherGlass.Tune(PaneAcrylic, LauncherGlass.Variant.Regular);
         ApplyMotionEffects(settings.MotionEffects, highContrast);
-        PaneSurface.BorderBrush = (Brush)Resources["LineBrush"];
+        // 导航栏右沿是「玻璃压着内容」的那条接缝：玻璃档换成高光渐变，其余档还是调色板实线。
+        PaneSurface.BorderBrush = LauncherGlass.Active
+            ? LauncherGlass.EdgeStroke(palette.IsDark)
+            : (Brush)Resources["LineBrush"];
         DetailPane.BorderBrush = (Brush)Resources["LineBrush"];
+        ApplyFloatingSurfaces(palette);
         _focusFrost.UpdateTheme(palette, highContrast, _reduceMotion);
         _focusFrost.SetMotionEffects(settings.MotionEffects);
         // 语言 / 调色板变化时文案必须重设，这里显式标记为已应用。
@@ -399,8 +435,168 @@ public sealed partial class SettingsPane : UserControl
         UpdateAccountDanmakuStyle();
     }
 
-    internal void SetAppearanceSaveFailed(bool failed)
+    /// <summary>
+    /// 悬浮层：玻璃档把内容卡和左侧导航从背景上"抬起来"。
+    /// <para>
+    /// 卡片铺常规档玻璃（66% 压暗 + 模糊）并换成高光描边；悬停只改玻璃不透明度，不做缩放。
+    /// 这里刻意不给卡片挂 Translation / ThemeShadow：卡片里就是组合框，弹出层锚定的是控件的
+    /// 布局位置，父级一旦有 Z 位移或缩放，下拉菜单就会相对控件错位（这是实测踩到的坑）。
+    /// 真正带投影的是左侧导航栏和标题栏——它们里面没有弹出锚点。
+    /// </para>
+    /// </summary>
+    private void ApplyFloatingSurfaces(LauncherPalette palette)
     {
+        Color cardTint = Resources["CardBrush"] is SolidColorBrush cardBrush ? cardBrush.Color : palette.Surface;
+        if (!LauncherGlass.Active)
+        {
+            foreach (var card in _appearanceCards.Concat(_generalAppearanceCards))
+            {
+                card.ClearValue(Border.BackgroundProperty);
+                card.ClearValue(Border.BorderBrushProperty);
+            }
+
+            LauncherGlass.StyleDropDowns(this, default, restore: true);
+            CategoryRailFrame.Background = null;
+            CategoryRailFrame.BorderThickness = new Thickness(0);
+            CategoryRailFrame.ClearValue(FrameworkElement.HeightProperty);
+            return;
+        }
+
+        Brush edge = LauncherGlass.EdgeStroke(palette.IsDark);
+        _cardSolid ??= new SolidColorBrush();
+        _cardSolid.Color = palette.Surface;
+        foreach (var card in _appearanceCards.Concat(_generalAppearanceCards))
+        {
+            // 正文卡片保持实底：白色/黑色纸面是内容，不是材质。玻璃只留给可交互控件，
+            // 卡片本身不可点，套上亚克力只会让正文可读性变差。
+            // 这里必须给不透明画刷：主题里的 CardBackgroundFillColorDefaultBrush 在深色下
+            // 只有 5% 白，卡片会直接看不见。
+            card.Background = _cardSolid;
+            card.BorderBrush = edge;
+        }
+
+        // 分类栏的浮框：和卡片同一套玻璃，但更透，让底下的导航栏亚克力透上来。
+        _railGlass ??= new AcrylicBrush();
+        _railGlass.TintColor = LauncherPalette.Mix(cardTint, palette.Background, palette.IsDark ? 0.55 : 0.72);
+        _railGlass.FallbackColor = WithAlpha(_railGlass.TintColor, 234);
+        LauncherGlass.Tune(_railGlass, LauncherGlass.Variant.Clear);
+        CategoryRailFrame.Background = _railGlass;
+        CategoryRailFrame.BorderBrush = edge;
+        CategoryRailFrame.BorderThickness = new Thickness(1);
+        UpdateCategoryRailFrameHeight();
+
+        // 导航栏是最大的一块玻璃，投影也最深：它是"浮在内容上面"的那一层。
+        LauncherGlass.Elevate(PaneSurface, 32f, this);
+        // 下拉菜单同样走玻璃：底色 / 描边 / 圆角按当前档位重算，收起时交还给系统默认。
+        LauncherGlass.StyleDropDowns(this, LauncherPalette.Mix(cardTint, palette.Background, palette.IsDark ? 0.35 : 0.18));
+
+        // 选择类控件（下拉本体 / 复选 / 单选 / 开关）是最典型的可互动件，给它们一层亚克力轨。
+        // 只动"未选中"的填充，选中态继续用主题强调色，免得把对比度做没。
+        ApplySelectionGlass(palette, edge);
+    }
+
+    /// <summary>
+    /// 可互动件的"选择类"：ComboBox 收起态、CheckBox 方框、RadioButton 圆轨、ToggleSwitch 轨道。
+    /// 资源键必须在控件模板第一次实例化之前落地，否则模板已经把主题资源解析成具体画刷，
+    /// 之后再改字典不会回灌 —— 所以键在构造函数里由 <see cref="SeedSelectionGlass"/> 一次挂好，
+    /// 这里只改画刷自身的颜色/透明度，靠同一个画刷实例把变化推到已经绑定的模板上。
+    /// </summary>
+    private void ApplySelectionGlass(LauncherPalette palette, Brush edge, bool restore = false)
+    {
+        if (_selectionGlass is null || _selectionEdge is null)
+            return;
+
+        if (restore)
+        {
+            _selectionGlass.TintColor = Microsoft.UI.Colors.Transparent;
+            _selectionGlass.FallbackColor = Microsoft.UI.Colors.Transparent;
+            _selectionEdge.Color = Microsoft.UI.Colors.Transparent;
+            if (_selectionSolid is not null)
+                _selectionSolid.Color = Microsoft.UI.Colors.Transparent;
+            return;
+        }
+
+        _selectionGlass.TintColor = palette.IsDark
+            ? LauncherPalette.Mix(palette.Surface, Microsoft.UI.Colors.White, 0.12)
+            : palette.Surface;
+        _selectionGlass.FallbackColor = WithAlpha(_selectionGlass.TintColor, palette.IsDark ? (byte)232 : (byte)226);
+        LauncherGlass.Tune(_selectionGlass, LauncherGlass.Variant.Regular);
+        _selectionEdge.Color = edge is SolidColorBrush solid ? solid.Color : palette.Line;
+        if (_selectionSolid is not null)
+        {
+            Color track = palette.IsDark
+                ? LauncherPalette.Mix(palette.Surface, Microsoft.UI.Colors.White, 0.10)
+                : LauncherPalette.Mix(palette.Surface, palette.Background, 0.55);
+            _selectionSolid.Color = WithAlpha(track, palette.IsDark ? (byte)210 : (byte)190);
+        }
+    }
+
+    /// <summary>
+    /// 在控件模板还没成型时把玻璃画刷塞进资源字典：页面级覆盖复选框/单选/开关的轨道，
+    /// 每个 ComboBox 自己的字典覆盖收起态的底色与描边。
+    /// </summary>
+    private void SeedSelectionGlass()
+    {
+        _selectionGlass = new AcrylicBrush();
+        _selectionEdge = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        // 形状类控件（复选/单选/开关）的 Fill 会被 XAML 动画按 (Shape.Fill).(SolidColorBrush.Color)
+        // 取路径，换成 AcrylicBrush 会让动画解析失败直接崩在 COMException，所以这里只给实色 + alpha。
+        _selectionSolid = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+
+        string[] selectionKeys =
+        [
+            "CheckBoxCheckBackgroundFillUnchecked",
+            "CheckBoxCheckBackgroundFillUncheckedPointerOver",
+            "CheckBoxCheckBackgroundFillUncheckedPressed",
+            "RadioButtonOuterEllipseFill",
+            "RadioButtonOuterEllipseFillPointerOver",
+            "RadioButtonOuterEllipseFillPressed",
+            "ToggleSwitchFillOff",
+            "ToggleSwitchFillOffPointerOver",
+            "ToggleSwitchFillOffPressed"
+        ];
+
+        foreach (var key in selectionKeys)
+            Resources[key] = _selectionSolid;
+
+        // 下拉本体的键同时挂到页面级：详情页里的 ComboBox 可能是后建的（x:Load / 懒加载），
+        // 构造期还不在视觉树里，页面级字典才能保证它们成型时读到玻璃画刷。
+        foreach (var key in ComboBoxGlassKeys)
+            Resources[key] = key.EndsWith("BorderBrush", StringComparison.Ordinal) ? _selectionEdge : _selectionGlass;
+
+        foreach (var combo in FindDescendants<ComboBox>(this))
+        {
+            foreach (var key in ComboBoxGlassKeys)
+                combo.Resources[key] = key.EndsWith("BorderBrush", StringComparison.Ordinal) ? _selectionEdge : _selectionGlass;
+        }
+    }
+
+    private static readonly string[] ComboBoxGlassKeys =
+    [
+        "ComboBoxBackground",
+        "ComboBoxBackgroundPointerOver",
+        "ComboBoxBackgroundPressed",
+        "ComboBoxBackgroundUnfocused",
+        "ComboBoxBorderBrush",
+        "ComboBoxBorderBrushPointerOver",
+        "ComboBoxBorderBrushPressed",
+        "ComboBoxBorderBrushFocused"
+    ];
+
+    private static IEnumerable<T> FindDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+                yield return match;
+            foreach (T nested in FindDescendants<T>(child))
+                yield return nested;
+        }
+    }
+
+    internal void SetAppearanceSaveFailed(bool failed)    {
         AppearanceSaveStatus.Text = _text("appearanceSaveUnavailable");
         AccountLauncherAccentSaveStatus.Text = AppearanceSaveStatus.Text;
         AccountLauncherAccentSaveStatus.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
@@ -771,7 +967,8 @@ public sealed partial class SettingsPane : UserControl
         SetItemText(ThemeComboBox, ["appearanceLight", "appearanceDark", "appearanceSystem"]);
         ApplyThemeColorOptions();
         ApplyPersonalizationDescription();
-        SetItemText(WindowStyleComboBox, ["appearanceWindowStyle", "appearanceWindowStyle"], ["Windows 10", "Windows 11"]);
+        SetItemText(WindowStyleComboBox, ["appearanceWindowStyle", "appearanceWindowStyle", "appearanceWindowStyleLiquidGlass"],
+            ["Windows 10", "Windows 11", _text("appearanceWindowStyleLiquidGlass")]);
         SetItemText(MaterialComboBox, ["appearanceMica", "appearanceMicaAlt", "appearanceAcrylicThin", "appearanceAcrylicBase", "appearanceSolid"]);
         SetItemText(MotionEffectsComboBox, ["appearanceMotionFull", "appearanceMotionSpeed"]);
         SetItemText(UiScaleModeComboBox, ["appearanceSystem", "appearanceAdaptive", "appearanceCustom"]);
@@ -862,7 +1059,12 @@ public sealed partial class SettingsPane : UserControl
     {
         _appearanceReady = false;
         ThemeComboBox.SelectedIndex = _appearance.Theme switch { AppearanceTheme.Light => 0, AppearanceTheme.Dark => 1, _ => 2 };
-        WindowStyleComboBox.SelectedIndex = _appearance.WindowStyle == AppearanceWindowStyle.Windows10 ? 0 : 1;
+        WindowStyleComboBox.SelectedIndex = _appearance.WindowStyle switch
+        {
+            AppearanceWindowStyle.Windows10 => 0,
+            AppearanceWindowStyle.Windows11 => 1,
+            _ => 2,
+        };
         ApplyThemeColorOptions();
         MaterialComboBox.SelectedIndex = _appearance.Material switch { AppearanceMaterial.Mica => 0, AppearanceMaterial.MicaAlt => 1, AppearanceMaterial.AcrylicThin => 2, AppearanceMaterial.AcrylicBase => 3, _ => 4 };
         MotionEffectsComboBox.SelectedIndex = _appearance.MotionEffects == AppearanceMotionEffects.Speed ? 1 : 0;
@@ -939,7 +1141,7 @@ public sealed partial class SettingsPane : UserControl
         var surfaceDesign = new CornerRadius(10);
         var controlDesign = new CornerRadius(6);
         var badgeDesign = new CornerRadius(4);
-        var control = new CornerRadius(rounded ? 6 : 0);
+        var control = new CornerRadius(rounded ? LauncherGlass.Radius(6) : 0);
         foreach (var button in _categories)
             LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, controlDesign, rounded);
         foreach (var field in _appearanceFields)

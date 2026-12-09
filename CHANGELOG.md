@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 新增「窗口风格 = Apple 液态玻璃」，与「Windows 10 / Windows 11」并列成第三档：
+  - 设置 → 个性化 → 窗口风格 下拉第三项；标题栏、启动器侧栏、设置导航面板、应用内弹窗铺玻璃层，设置正文区与卡片保持实色——按 HIG，玻璃只属于功能层（标题栏 / 侧栏 / sheet / 弹窗）；
+  - 填充强度按 HIG 区间取中段：常规档 66%（侧栏、导航、弹窗），清透档 26%（整窗压暗遮罩，它上面没有正文）；边缘由 1px 实线换成顶部亮、向下淡出的高光渐变，弹窗与面板的圆角在设计值上 ×1.8（控件 6 → 10.8、卡片 10 → 18、启动按钮 14 → 25.2、版本徽标 4 → 7.2）；
+  - 降级：高对比度或「启动器动态效果 = 极速」时玻璃一律退成不透明填充，圆角仍按玻璃档放大——无障碰与极速档的原意不变；
+  - 兼容：`WindowStyle` 仍由 `JsonStringEnumConverter` 按名字读，旧配置（`Windows10` / `Windows11`）不受影响，新档位名字写进配置后旧版本会整份回落默认外观；简 / 繁 / 日 / 英 四条文案已补，`Resources/compiled/launcher-strings.json.gz` 已重压；
+  - 实现：新增 `src/MainWindow/LauncherGlass.cs` 承载玻璃配方（填充 / 描边 / 高光 / 圆角系数 / 降级判据），圆角统一在 `LauncherCornerStyle.SetRadius` 处乘系数，所以设置页卡片、下拉、按钮、焦点霜化层全部自动跟随，不存在两套圆角。
 - 版本：`0.2.2-alpha.8`，文件版本：`0.2.2.8`。
 - 合并 PR #70（`@fhaaaxxx`，`fix/preflight-incomplete-scarlett-folder`）：
   - 启动前拦截「只有主程序 `game_scarlett_master.exe`、没有任何 `.rpf` 归档」的残缺游戏目录，并新增 `FindArchiveSetBeside` 自动定位并排文件夹里的整套归档与缺失的随附标题 DLL（修复 #65 启动即崩 `0x80000003 at larp-image-*.dll+0x2237178`）。

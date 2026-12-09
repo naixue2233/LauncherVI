@@ -1,6 +1,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 
 namespace LauncherVI;
 
@@ -15,7 +17,49 @@ public sealed partial class MainWindow
         GreetingAccountItem.Text = _text.Get("accountMenuOpen");
         GreetingPersonalCenterItem.Text = _text.Get("accountMenuPersonalCenter");
         GreetingSignOutItem.Text = _text.Get("accountMenuSignOut");
+        GreetingAvatarMenu.Opened += (_, _) => ApplyAvatarMenuGlass();
     }
+
+    /// <summary>
+    /// 菜单玻璃做不到换样式的程度：MenuFlyoutPresenterStyle 一换就不再走 generic.xaml
+    /// 的默认模板，整块弹出层会塌成一个空边框。所以只在弹出层已经上树之后，
+    /// 直接改它自己的背景与圆角，模板和条目布局都保持系统那一套。
+    /// </summary>
+    private void ApplyAvatarMenuGlass()
+    {
+        if (!LauncherGlass.Active || Root.XamlRoot is not { } xamlRoot)
+            return;
+
+        foreach (Popup popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
+        {
+            if (popup.Child is not FrameworkElement host)
+                continue;
+            if (FindMenuFlyoutPresenter(host) is not { } presenter)
+                continue;
+
+            presenter.Background = Root.Resources["MenuGlassBrush"] as Brush;
+            presenter.BorderBrush = LauncherGlass.EdgeStroke(_palette.IsDark);
+            presenter.BorderThickness = new Thickness(1);
+            presenter.CornerRadius = new CornerRadius(14);
+            presenter.Padding = new Thickness(6);
+        }
+    }
+
+    private static MenuFlyoutPresenter? FindMenuFlyoutPresenter(DependencyObject node)
+    {
+        if (node is MenuFlyoutPresenter found)
+            return found;
+
+        int count = VisualTreeHelper.GetChildrenCount(node);
+        for (int i = 0; i < count; i++)
+        {
+            if (FindMenuFlyoutPresenter(VisualTreeHelper.GetChild(node, i)) is { } hit)
+                return hit;
+        }
+
+        return null;
+    }
+
 
     private void GreetingAvatarMenu_Opening(object? sender, object args)
     {

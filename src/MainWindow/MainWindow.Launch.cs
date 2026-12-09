@@ -1568,7 +1568,7 @@ public sealed partial class MainWindow
         if (_closed || Root.XamlRoot is not { } xamlRoot)
             return true;
         var optionsTheme = LauncherDialogTheme.FromPalette(_palette,
-            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+            _appearance.Rounded);
         return await RepositoryOptionDialog.ShowAsync(xamlRoot, repo, version, _text, optionsTheme).ConfigureAwait(true);
     }
 
@@ -1710,7 +1710,7 @@ public sealed partial class MainWindow
             if (Root.XamlRoot is { } xamlRoot)
             {
                 var theme = LauncherDialogTheme.FromPalette(_palette,
-                    _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+                    _appearance.Rounded);
                 string extraTitle = Localized(extra.Titles,
                     string.Format(CultureInfo.CurrentCulture, _text.Get("extraDownloadTitle"), extra.Id));
                 string baseBody = Localized(extra.Bodies, _text.Get("extraDownloadChoice"));

@@ -129,6 +129,10 @@ public sealed partial class MainWindow
             Interlocked.Exchange(ref _systemUpdateQueued, 0);
     }
 
+    // 液态玻璃档的标题栏玻璃层。复用同一个实例：每次 ApplyAppearance 都 new 一个 AcrylicBrush
+    // 会让 WinUI 反复重建合成层，切主题时肉眼可见地闪一下。
+    private AcrylicBrush? _titleBarGlass;
+
     private void ApplyAppearance()
     {
         var contrast = new HighContrastInfo { Size = (uint)Marshal.SizeOf<HighContrastInfo>() };
@@ -146,7 +150,10 @@ public sealed partial class MainWindow
 
         var requestedTheme = _highContrast ? ElementTheme.Default
             : dark ? ElementTheme.Dark : ElementTheme.Light;
-        bool rounded = _appearance.WindowStyle == AppearanceWindowStyle.Windows11;
+        // 玻璃配方必须在 ApplyWindowStyle → ApplyCornerRadii 之前配好：
+        // 那一趟要读 LauncherGlass.RadiusScale 才能把 6/10 放大成玻璃档的 11/18。
+        LauncherGlass.Configure(_appearance.WindowStyle, _highContrast, _appearance.MotionEffects, _palette.IsDark);
+        bool rounded = _appearance.Rounded;
         bool changedStyle = ApplyWindowStyle(rounded);
         if (changedStyle && Root.IsLoaded && Root.RequestedTheme == requestedTheme)
         {
@@ -200,7 +207,10 @@ public sealed partial class MainWindow
                 ? VerticalGradient(_palette.Accent, LauncherPalette.Mix(_palette.Accent, Colors.Black, 0.16))
                 : VerticalGradient(LauncherPalette.Mix(_palette.Accent, Colors.White, 0.14), _palette.Accent);
         Root.Background = new SolidColorBrush(translucent ? Colors.Transparent : _palette.Background);
-        TitleBar.Background = new SolidColorBrush(translucent ? LauncherPalette.WithAlpha(_palette.Title, _palette.IsDark ? (byte)112 : (byte)138) : _palette.Title);
+        // 主按钮也浮一层：玻璃档下鼠标移上去会轻微抬升，和设置页卡片同一套手感。
+        LauncherGlass.EnableHoverLift(LaunchButton, 1.02f);
+        ApplyTitleBarSurface();
+        ApplyInteractiveGlass();
         SetCaptionColors();
         ApplyStageAppearance();
         if (_appearance.ScaleMode == AppearanceScaleMode.Adaptive)
@@ -211,6 +221,8 @@ public sealed partial class MainWindow
         ApplyConsolePalette();
         ApplyParamsFlyoutPalette();
         ApplySettingsRail();
+        // 主界面自己的下拉菜单（仓库选择等）也换成玻璃底，导航栏那块不动。
+        LauncherGlass.StyleDropDowns(Root, LauncherPalette.Mix(_palette.Title, _palette.Background, _palette.IsDark ? 0.30 : 0.20));
         _mainFocusFrost.UpdateTheme(_palette, _highContrast, _reduceMotion);
         ApplyDashboardCardsPalette(_palette, _highContrast);
         ApplyRepositoryPickerPalette(_palette, _highContrast);
@@ -221,6 +233,85 @@ public sealed partial class MainWindow
     {
         if (resources[key] is SolidColorBrush brush && brush.Color != color)
             brush.Color = color;
+    }
+
+    /// <summary>
+    /// 可交互控件的玻璃。约定：正文（卡片、面板里的文字块）永远是实底白/黑，
+    /// 只有能点、能选、能展开的东西才用液态玻璃 —— 头像胶囊、仓库选择器这类
+    /// 按钮本就是"浮在内容上的功能层"，和 Apple HIG 里把材质留给控件而不是内容的思路一致。
+    /// </summary>
+    private void ApplyInteractiveGlass()
+    {
+        bool glass = LauncherGlass.Active;
+        ApplyPillGlass(glass);
+    }
+
+    private void ApplyPillGlass(bool glass)
+    {
+        if (!glass)
+        {
+            if (Root.Resources["SurfaceBrush"] is Brush surface)
+                GreetingAvatarButton.Background = surface;
+            return;
+        }
+
+        _pillGlass ??= new AcrylicBrush();
+        _pillGlass.TintColor = _palette.Surface;
+        _pillGlass.FallbackColor = LauncherPalette.WithAlpha(_palette.Surface, 236);
+        LauncherGlass.Tune(_pillGlass, LauncherGlass.Variant.Regular);
+        GreetingAvatarButton.Background = _pillGlass;
+        GreetingAvatarButton.BorderBrush = LauncherGlass.EdgeStroke(_palette.IsDark);
+    }
+
+    private AcrylicBrush? _pillGlass;
+
+    /// <summary>
+    /// 标题栏底色。液态玻璃档换成一层亚克力 —— 玻璃属于功能层，标题栏正是 HIG 点名的位置
+    /// （toolbar / navigation bar），底下窗口材质透上来才是「悬浮玻璃条」；其余档保持原来的
+    /// 实色或半透明实色。下沿同时也从调色板实线换成高光渐变：实线压在亚克力上像贴了张纸条。
+    /// </summary>
+    private void ApplyTitleBarSurface()
+    {
+        ApplyMenuGlass();
+        bool translucent = _backdropController is not null;
+        if (!LauncherGlass.Enabled)
+        {
+            TitleBar.Background = new SolidColorBrush(translucent
+                ? LauncherPalette.WithAlpha(_palette.Title, _palette.IsDark ? (byte)112 : (byte)138)
+                : _palette.Title);
+            TitleBarContainer.BorderBrush = (Brush)Root.Resources["LineBrush"];
+            return;
+        }
+
+        _titleBarGlass ??= new AcrylicBrush();
+        _titleBarGlass.TintColor = _palette.Title;
+        _titleBarGlass.FallbackColor = LauncherPalette.WithAlpha(_palette.Title, 236);
+        LauncherGlass.Tune(_titleBarGlass, LauncherGlass.Variant.Regular);
+        TitleBar.Background = _titleBarGlass;
+        TitleBarContainer.BorderBrush = LauncherGlass.EdgeStroke(_palette.IsDark);
+        // 标题栏浮在内容上面：投影让它从窗口背景里"抬"起来。
+        LauncherGlass.Elevate(TitleBarContainer, 16f, Root);
+    }
+
+    /// <summary>
+    /// 菜单玻璃的调色：MenuGlassBrush 是 XAML 里给 MenuFlyout 用的那一支亚克力。
+    /// 玻璃档按常规配方算（66% 压暗 + 模糊），非玻璃档把不透明度拉满，
+    /// 观感和原来的实色菜单一致，不必再换一套样式。
+    /// </summary>
+    private void ApplyMenuGlass()
+    {
+        if (Root.Resources["MenuGlassBrush"] is not AcrylicBrush menu)
+            return;
+
+        menu.TintColor = _palette.Surface;
+        menu.FallbackColor = LauncherPalette.WithAlpha(_palette.Surface, 248);
+        if (LauncherGlass.Active)
+            LauncherGlass.Tune(menu, LauncherGlass.Variant.Regular);
+        else
+        {
+            menu.TintOpacity = 1;
+            menu.TintLuminosityOpacity = 1;
+        }
     }
 
     /// <summary>

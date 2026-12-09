@@ -306,7 +306,7 @@ public sealed partial class MainWindow
     private async Task UninstallThemePackAsync(string id)
     {
         var theme = LauncherDialogTheme.FromPalette(_palette,
-            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+            _appearance.Rounded);
         var dialog = LauncherDialog.Create(Root.XamlRoot, theme, _text.Get("themePackConfirmRemoveTitle"),
             LauncherDialog.Text(_text.Get("themePackConfirmRemoveBody"), theme),
             primaryButtonText: _text.Get("themePackRemove"),

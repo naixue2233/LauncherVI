@@ -11,7 +11,11 @@ using Color = Windows.UI.Color;
 namespace LauncherVI;
 
 internal enum AppearanceTheme { Light, Dark, System }
-internal enum AppearanceWindowStyle { Windows10, Windows11 }
+// 第三档「Apple 液态玻璃」：圆角与面板填充强度按 Apple HIG 的 Liquid Glass 走
+//（见 LauncherGlass），和 Win10 直角 / Win11 标准圆角并列为窗口风格的一档，
+// 而不是独立开关——它改的正是"窗口壳长什么样"这件事。
+// 加枚举值是安全的：配置用 JsonStringEnumConverter 按名字读，旧配置没有这个名字。
+internal enum AppearanceWindowStyle { Windows10, Windows11, LiquidGlass }
 internal enum AppearanceMaterial { Solid, Mica, MicaAlt, AcrylicThin, AcrylicBase }
 // 「动态效果」只有两档：完整保留 in-app 毛玻璃；极速把每一层毛玻璃换成等效的半透明实色。
 // 默认 Full，旧配置文件没有这个字段时也按 Full 读，避免升级后界面突然变得更平。
@@ -62,6 +66,15 @@ internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, Appeara
     /// </summary>
     internal AppearanceMaterial EffectiveMaterial =>
         MotionEffects == AppearanceMotionEffects.Speed ? AppearanceMaterial.Solid : Material;
+
+    /// <summary>
+    /// 窗口是否圆角。Win10 直角；Win11 是标准 6/10；液态玻璃在此基础上再放大（见 LauncherGlass）。
+    /// 所有「要不要圆角」的判断统一读这里，别再去和 Windows11 逐处比较——加档位时那样必漏一处。
+    /// </summary>
+    internal bool Rounded => WindowStyle != AppearanceWindowStyle.Windows10;
+
+    /// <summary>液态玻璃档：填充强度、高光描边、圆角放大都在 LauncherGlass 里。</summary>
+    internal bool UsesLiquidGlass => WindowStyle == AppearanceWindowStyle.LiquidGlass;
 
     internal static string[] NormalizePinnedSettingsPages(string[]? pages)
     {

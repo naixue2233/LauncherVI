@@ -197,7 +197,7 @@ public sealed partial class MainWindow
             return;
 
         var theme = LauncherDialogTheme.FromPalette(_palette,
-            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+            _appearance.Rounded);
 
         var versionLine = new TextBlock
         {

@@ -46,7 +46,7 @@ public sealed partial class MainWindow
         string? verifiedRepo = null;
         bool busy = false;
         var theme = LauncherDialogTheme.FromPalette(_palette,
-            _appearance.WindowStyle == AppearanceWindowStyle.Windows11);
+            _appearance.Rounded);
         var modes = new RadioButtons
         {
             ItemsSource = new[] { _text.Get("customRepositoryAddressMode"), _text.Get("customRepositoryLocalMode") },
