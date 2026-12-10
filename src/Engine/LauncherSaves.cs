@@ -507,6 +507,11 @@ internal static class LauncherSaves
     private static string Stamp(DateTime when) =>
         when.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
 
+    /// <summary>毫秒 + 短随机后缀：同一秒内两次备份不会再撞到同一个文件名。</summary>
+    private static string UniqueStamp(DateTime when) =>
+        when.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture)
+        + "-" + Guid.NewGuid().ToString("N")[..4];
+
     /// <summary>Zip a whole directory (used for backups and exports).</summary>
     internal static SaveOperationResult ZipDirectory(string sourceDir, string file)
     {
@@ -532,7 +537,7 @@ internal static class LauncherSaves
             return SaveOperationResult.Fail("没有找到存档目录，请先选择游戏存档位置");
 
         string dir = BackupDirOf(settings);
-        string name = $"saves-{Stamp(DateTime.Now)}{(label.Length > 0 ? $"-{label}" : string.Empty)}.zip";
+        string name = $"saves-{UniqueStamp(DateTime.Now)}{(label.Length > 0 ? $"-{label}" : string.Empty)}.zip";
         var result = ZipDirectory(source, Path.Combine(dir, name));
         if (!result.Ok)
             return result;
@@ -698,7 +703,17 @@ internal static class LauncherSaves
                             if (SlotPattern.IsMatch(entryName))
                                 replaced += 1;
                         }
-                        ReplaceSaveContainer(entryDir, destination);
+                        try
+                        {
+                            ReplaceSaveContainer(entryDir, destination);
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                                          or NotSupportedException or ArgumentException)
+                        {
+                            // 复制失败时旧目录原样保留，导入整体中止并报出具体槽位。
+                            return SaveOperationResult.Fail(
+                                $"复制存档 {entryName} 失败，未做替换（原存档保持不动）：{error.Message}");
+                        }
                     }
                 }
             }
@@ -768,7 +783,15 @@ internal static class LauncherSaves
                         string name = Path.GetFileName(slotDir);
                         if (!SlotPattern.IsMatch(name) || !wanted.Contains(name))
                             continue;
-                        CopyTree(slotDir, Path.Combine(stage, provider, userName, name));
+                        try
+                        {
+                            CopyTree(slotDir, Path.Combine(stage, provider, userName, name));
+                        }
+                        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                                          or NotSupportedException or ArgumentException)
+                        {
+                            return SaveOperationResult.Fail($"导出存档 {name} 失败：{error.Message}");
+                        }
                         exportedCount++;
                         matchedInUser = true;
                     }
@@ -779,7 +802,15 @@ internal static class LauncherSaves
                             string siblingName = Path.GetFileName(siblingDir);
                             if (SlotPattern.IsMatch(siblingName) || !ContainerPattern.IsMatch(siblingName))
                                 continue;
-                            CopyTree(siblingDir, Path.Combine(stage, provider, userName, siblingName));
+                            try
+                            {
+                                CopyTree(siblingDir, Path.Combine(stage, provider, userName, siblingName));
+                            }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                                              or NotSupportedException or ArgumentException)
+                            {
+                                return SaveOperationResult.Fail($"导出容器 {siblingName} 失败：{error.Message}");
+                            }
                         }
                     }
                 }
@@ -915,7 +946,16 @@ internal static class LauncherSaves
 
                     string targetUser = Path.Combine(canonicalTarget, provider, Path.GetFileName(userDir));
                     string targetSlot = Path.Combine(targetUser, slotId);
-                    ReplaceSaveContainer(sourceSlot, targetSlot);
+                    try
+                    {
+                        ReplaceSaveContainer(sourceSlot, targetSlot);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                                      or NotSupportedException or ArgumentException)
+                    {
+                        // 复制没成功就绝不能替换：宁可这一槽没同步，也不能让旧档消失。
+                        return SaveOperationResult.Fail($"复制存档槽 {slotId} 失败，未做替换：{error.Message}");
+                    }
 
                     // 同步缺失的玩家与首启设置容器，避免游戏回到选择语言/初始设定界面。
                     foreach (string siblingDir in SafeDirectories(userDir))
@@ -925,7 +965,17 @@ internal static class LauncherSaves
                             continue;
                         string targetSibling = Path.Combine(targetUser, name);
                         if (!Directory.Exists(targetSibling))
-                            ReplaceSaveContainer(siblingDir, targetSibling);
+                        {
+                            try
+                            {
+                                ReplaceSaveContainer(siblingDir, targetSibling);
+                            }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                                              or NotSupportedException or ArgumentException)
+                            {
+                                LauncherLog.Write("saves", $"同步容器 {name} 失败（已跳过）：{error.Message}");
+                            }
+                        }
                     }
                     return TouchSlot(canonicalTarget, slotId);
                 }
@@ -936,12 +986,25 @@ internal static class LauncherSaves
         return TouchSlot(targetSavesDir, slotId);
     }
 
+    /// <summary>
+    /// 把 <paramref name="source"/> 整个复制成 <paramref name="destination"/>。
+    /// 复制失败时抛出（不吞异常），并清掉半份副本 —— 旧存档在这之后才可能被替换。
+    /// </summary>
     private static void ReplaceSaveContainer(string source, string destination)
     {
         string staged = destination + ".incoming-" + Guid.NewGuid().ToString("N");
         try
         {
             LauncherPaths.CopyTree(source, staged);
+        }
+        catch
+        {
+            LauncherPaths.DeleteTree(staged);
+            throw;
+        }
+
+        try
+        {
             LauncherPaths.ReplaceDirectory(staged, destination);
         }
         finally
@@ -963,7 +1026,12 @@ internal static class LauncherSaves
 
         onProgress?.Invoke("正在备份当前存档…");
         if (Directory.Exists(target) && ListSlots(target).Count > 0)
-            Backup(settings, target, "before-restore");
+        {
+            // 这行自动备份是"覆盖当前存档"唯一的护栏：备份没成就不能往下走。
+            var safety = Backup(settings, target, "before-restore");
+            if (!safety.Ok)
+                return SaveOperationResult.Fail($"恢复前自动备份失败，已中止（当前存档未改动）：{safety.Error}");
+        }
 
         string workRoot = Path.Combine(Path.GetDirectoryName(target) ?? LauncherPaths.DataDir, ".vi-launcher-saves");
         string work = Path.Combine(workRoot, $"restore-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}");
@@ -1011,15 +1079,7 @@ internal static class LauncherSaves
         }
     }
 
-    private static void CopyTree(string source, string destination)
-    {
-        try
-        {
-            LauncherPaths.CopyTree(source, destination);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            LauncherLog.Write("saves", $"复制存档失败：{error.Message}");
-        }
-    }
+    /// <summary>复制整棵目录；失败直接抛给调用方（导出/导入都要能报出"哪一槽没拷成"）。</summary>
+    private static void CopyTree(string source, string destination) =>
+        LauncherPaths.CopyTree(source, destination);
 }
