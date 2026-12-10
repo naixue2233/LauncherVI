@@ -28,6 +28,7 @@ Write-Host "== build $($project.Name) -c $Configuration"
 if ($LASTEXITCODE -ne 0) { throw "build failed (exit $LASTEXITCODE)" }
 
 $assembly = [string] $manifest.entryAssembly
+if (-not $assembly) { throw 'entryAssembly 为空：声明式插件没有可打包的程序集' }
 $outputs = @((Join-Path $pluginDir 'plugin.json'), (Join-Path $pluginDir $assembly))
 $deps = Join-Path $pluginDir ([System.IO.Path]::GetFileNameWithoutExtension($assembly) + '.deps.json')
 if (Test-Path $deps) { $outputs += $deps }
