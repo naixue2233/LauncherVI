@@ -19,6 +19,8 @@ public sealed partial class MainWindow
     /// <summary>最近一次从目录接口读到的仓库目录，启动/预编译从这里取 version.json 契约。</summary>
     private RepositoryCatalog? _repositoryCatalog;
     private bool _launchInFlight;
+    /// <summary>启动流程代次：60 秒强制复位时自增，让过期流程的收尾不再动共享状态。</summary>
+    private int _launchFlowGeneration;
     private bool _forceStoppedByUser;
     private Storyboard? _forceStopStoryboard;
     private LauncherJob? _launchJob;
@@ -858,6 +860,17 @@ public sealed partial class MainWindow
             if (_launchFlowStartedAt is { } started && (DateTime.UtcNow - started).TotalSeconds > 60)
             {
                 LauncherLog.Write("launch", "上次启动流程超过 60 秒未收尾，强制复位");
+                // 先把旧流程作废再放开旗标：它下次醒过来时 finally 会因为代次不匹配而跳过状态清理，
+                // 否则它会把新一轮的 _launchInFlight 反手清掉，变成两轮并行部署。
+                _launchFlowGeneration++;
+                try
+                {
+                    _launchCancellation?.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // 旧流程已经自己收过 CTS，忽略。
+                }
                 _launchInFlight = false;
             }
             else
@@ -888,6 +901,7 @@ public sealed partial class MainWindow
         }
 
         _launchInFlight = true;
+        int launchGeneration = ++_launchFlowGeneration;
         _forceStoppedByUser = false;
         _launchFlowStartedAt = DateTime.UtcNow;
         _launchHintSticky = false;   // 新的一次启动尝试：上一次的预检提示不再有效
@@ -1173,19 +1187,28 @@ public sealed partial class MainWindow
         }
         finally
         {
-            if (job.State is LauncherJobState.Running)
-                job.Finish(LauncherJobState.Failed);
-            _launchInFlight = false;
-            _forceStoppedByUser = false;
-            _launchJob = null;
-            StopStage();
-            _launchFlowStartedAt = null;
-            _launchCancellation?.Dispose();
-            _launchCancellation = null;
-            // 任何出口（成功 / 取消 / 异常）都要把加载态收干净，否则按钮会永久留在禁用态。
-            await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
-            UpdateLaunchAvailability();
-            UpdateForceStopButton();
+            if (launchGeneration != _launchFlowGeneration)
+            {
+                // 这次流程已被"超过 60 秒未收尾"判定为过期：新一轮已经开始，
+                // 它自己的收尾绝不能再动共享状态（否则会把新一轮的 _launchInFlight 清掉，两轮叠着跑）。
+                LauncherLog.Write("launch", "过期的启动流程收尾，跳过状态清理");
+            }
+            else
+            {
+                if (job.State is LauncherJobState.Running)
+                    job.Finish(LauncherJobState.Failed);
+                _launchInFlight = false;
+                _forceStoppedByUser = false;
+                _launchJob = null;
+                StopStage();
+                _launchFlowStartedAt = null;
+                _launchCancellation?.Dispose();
+                _launchCancellation = null;
+                // 任何出口（成功 / 取消 / 异常）都要把加载态收干净，否则按钮会永久留在禁用态。
+                await ReturnFromLaunchLoadingAsync().ConfigureAwait(true);
+                UpdateLaunchAvailability();
+                UpdateForceStopButton();
+            }
         }
     }
 
@@ -2063,7 +2086,13 @@ public sealed partial class MainWindow
                 Storyboard.SetTargetProperty(fade, "Opacity");
                 var storyboard = new Storyboard();
                 storyboard.Children.Add(fade);
-                storyboard.Completed += (_, _) => ForceStopButton.Opacity = 1;
+                storyboard.Completed += (_, _) =>
+                {
+                    // 只有"自己还是当前动画"时才把透明度钉到 1：隐藏/重开时旧动画的
+                    // Completed 也可能晚一步到达，否则会把新一次的显示状态改掉。
+                    if (ReferenceEquals(_forceStopStoryboard, storyboard))
+                        ForceStopButton.Opacity = 1;
+                };
                 _forceStopStoryboard = storyboard;
                 storyboard.Begin();
             }

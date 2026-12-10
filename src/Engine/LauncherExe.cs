@@ -57,8 +57,10 @@ internal static class LauncherExe
         IEnumerable<string> directories;
         try
         {
-            files = Directory.EnumerateFiles(dir, "*.exe");
-            directories = Directory.EnumerateDirectories(dir);
+            // 必须在 try 里就物化：EnumerateFiles/EnumerateDirectories 是延迟求值，
+            // 真正的 IO（权限错误、目录被删）发生在 foreach 那一行，不在赋值这一行。
+            files = Directory.EnumerateFiles(dir, "*.exe").ToList();
+            directories = Directory.EnumerateDirectories(dir).ToList();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -144,9 +146,10 @@ internal static class LauncherExe
                     stream.Position = peOffset;
                     if (reader.ReadUInt32() == 0x00004550) // "PE\0\0"
                     {
-                        stream.Position = peOffset + 24;
-                        ushort magic = reader.ReadUInt16();
-                        int subsystemOffset = magic == 0x20b ? peOffset + 24 + 0x44 : peOffset + 24 + 0x48;
+                        // PE32 和 PE32+ 的 Subsystem 相对 OptionalHeader 起点都是 +0x44：
+                        // 多出来的 8 字节（ImageBase 8 / BaseOfData 4）全在 +0x44 之前，
+                        // 写成 +0x48 会读到 Win32VersionValue，把 x86 通配成 unknown。
+                        int subsystemOffset = peOffset + 24 + 0x44;
                         if (subsystemOffset + 2 <= stream.Length)
                         {
                             stream.Position = subsystemOffset;
@@ -191,8 +194,8 @@ internal static class LauncherExe
             nativeConsole: showConsole);
         var process = new Process { StartInfo = info };
         process.Start();
-            // 立刻关掉 stdin：端口看到 EOF 就会走非交互分支，不会卡在提问上。
-            try { process.StandardInput.Close(); } catch (InvalidOperationException) { }
+        // redirect:false 时 StandardInput 不存在（访问即抛 InvalidOperationException），
+        // 所以"关掉 stdin 让端口不再等交互输入"只能靠重定向来做 —— 见 StartTracked。
         return process;
     }
 
@@ -235,6 +238,16 @@ internal static class LauncherExe
         process.Start();
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
+        // 重定向模式下我们不留可写的 stdin：立刻关掉，端口读到 EOF 就走非交互分支，
+        // 不会卡在"请输入 y/n"这种提问上（redirect:false 的路径根本没这个机会）。
+        try
+        {
+            process.StandardInput.Close();
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException)
+        {
+            LauncherLog.Write("launch", $"关闭子进程 stdin 失败：{error.Message}");
+        }
         return process;
     }
 }

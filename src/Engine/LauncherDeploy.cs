@@ -88,8 +88,23 @@ internal static class LauncherDeploy
         return list.OrderByDescending(release => ParseDate(release.PublishedAt)).First();
     }
 
-    private static DateTime ParseDate(string value) =>
-        DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+    /// <summary>
+    /// 本地已有产物是否可直接复用：适配器契约里没有哈希，只能核对大小；
+    /// 只要解压/校验阶段报错都会让本次部署失败，不会静默装坏包。
+    /// </summary>
+    private static bool VerifyCachedArchive(string archive, long expectedSize)
+    {
+        try
+        {
+            return expectedSize <= 0 || new FileInfo(archive).Length == expectedSize;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static DateTime ParseDate(string value) =>        DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
             out var parsed)
             ? parsed
             : DateTime.MinValue;
@@ -230,7 +245,7 @@ internal static class LauncherDeploy
         bool complete = false;
         try
         {
-            if (File.Exists(archive) && (asset.Size <= 0 || new FileInfo(archive).Length == asset.Size))
+            if (File.Exists(archive) && VerifyCachedArchive(archive, asset.Size))
                 complete = true;
         }
         catch (IOException)

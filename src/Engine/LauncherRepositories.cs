@@ -466,13 +466,45 @@ internal sealed class RepositoryCatalog
     private static RepositoryBuildAsset BuildAsset(JsonObject executable) => new()
     {
         AssetId = Text(executable["assetId"]),
-        FileName = Text(executable["fileName"]),
+        FileName = SafeFileName(Text(executable["fileName"])),
         SizeBytes = Number(executable["sizeBytes"]),
         Sha256 = Text(executable["sha256"]).ToLowerInvariant(),
-        EntryPoint = Text(executable["entryPoint"]),
-        StoragePath = Text(executable["storagePath"]),
-        ConfigFile = Text(executable["configFile"]),
+        EntryPoint = SafeRelative(Text(executable["entryPoint"])),
+        StoragePath = SafeRelative(Text(executable["storagePath"])),
+        ConfigFile = SafeRelative(Text(executable["configFile"])),
     };
+
+    /// <summary>落盘用的文件名：不带目录分隔符、不带盘符、不是 "." / ".."；不合法一律清空。</summary>
+    private static string SafeFileName(string value)
+    {
+        if (value.IndexOfAny(['\\', '/', ':', '\0']) >= 0)
+            return string.Empty;
+
+        string name = value.Trim();
+        return name is "" or "." or ".." ? string.Empty : name;
+    }
+
+    /// <summary>
+    /// 目录内相对路径（entryPoint / storagePath / configFile）：拒绝绝对路径、盘符、控制字符与 ".." 段。
+    /// 不合法直接清空，消费方会把它当成"不支持"而不是拿着越界路径去启动。
+    /// </summary>
+    private static string SafeRelative(string value)
+    {
+        if (value.Length == 0)
+            return string.Empty;
+        if (value.IndexOfAny([':', '\0']) >= 0)
+            return string.Empty;
+        if (value[0] is '/' or '\\' || Path.IsPathRooted(value))
+            return string.Empty;
+
+        foreach (string part in value.Replace('\\', '/').Split('/'))
+        {
+            if (part.Length == 0 || part == "..")
+                return string.Empty;
+        }
+
+        return value;
+    }
 
     /// <summary>settings[]：缺 key/type 的条目直接丢掉，坏条目不影响整表。</summary>
     /// <summary>
@@ -992,10 +1024,27 @@ internal sealed class RepositoryDownloader
         _client = client;
         _consoleBase = consoleBase.TrimEnd('/');
         // 只在用默认目录地址时才看覆盖值：测试和别的调用方显式传了地址，就不该被环境变量带走。
-        string configured = string.Equals(catalogUrl, CatalogUrl, StringComparison.Ordinal)
+        string configured = string.Equals(catalogUrl, CatalogUrl, StringComparison.Ordinal) && AllowCatalogOverride
             ? Environment.GetEnvironmentVariable(CatalogUrlVariable)?.Trim() ?? string.Empty
             : string.Empty;
         _catalogUrl = configured.Length > 0 ? configured : catalogUrl;
+    }
+
+    /// <summary>
+    /// 目录地址覆盖只在调试构建里默认开启；Release 构建必须显式设
+    /// <c>LAUNCHER_ALLOW_CATALOG_OVERRIDE=1</c> 才生效，免得"改个环境变量就能换仓库源"成为出厂能力。
+    /// </summary>
+    private static bool AllowCatalogOverride
+    {
+        get
+        {
+            string? flag = Environment.GetEnvironmentVariable("LAUNCHER_ALLOW_CATALOG_OVERRIDE");
+#if DEBUG
+            return flag != "0";
+#else
+            return flag == "1";
+#endif
+        }
     }
 
     internal Uri DownloadUri(string assetId) =>
@@ -1038,6 +1087,11 @@ internal sealed class RepositoryDownloader
         // 这里抛 InvalidDataException，是因为所有调用方本来就捕获它（会显示成"下载失败：…"）。
         if (!Path.IsPathFullyQualified(directory))
             throw new InvalidDataException("仓库位置还没定：请先在设置里选择游戏目录");
+        // 目录名里的版本号与构建号来自远端目录响应，拼过一层之后再做一次落地校验，
+        // 免得未来新增调用方又把未清洗的字段拼进来。
+        string deployRoot = LauncherSettingsStore.Current.EffectivePortsDir;
+        if (deployRoot.Length > 0 && !LauncherPaths.TryResolveInside(deployRoot, directory, out _))
+            throw new InvalidDataException("仓库目录越界：构建的版本或构建号不合法");
         Directory.CreateDirectory(directory);
         string destination = Path.Combine(directory, asset.FileName);
         string part = destination + ".part";

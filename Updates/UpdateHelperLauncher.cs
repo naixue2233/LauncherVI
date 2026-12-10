@@ -32,6 +32,10 @@ public static class UpdateHelperLauncher
         CancellationToken cancellationToken = default)
     {
         if (!UpdateTrustConfiguration.Compiled.IsConfigured) throw new InvalidOperationException("The release has no approved embedded update trust profile.");
+        // Compare 对非法输入会抛 ArgumentException（"v0.2.3"、"0.2.3" 都不合法），
+        // 这里先自己判一次，好给用户一句能看懂的话，而不是冒泡成参数异常。
+        if (!UpdateVersion.IsValid(release.Version))
+            throw new InvalidOperationException($"发布版本号不是四段数字：{release.Version}");
         if (!UpdateVersion.IsValid(installedVersion) || UpdateVersion.Compare(release.Version, installedVersion) <= 0)
             throw new InvalidOperationException("The update must be newer than the installed four-part numeric version.");
         string executable = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the running launcher executable.");

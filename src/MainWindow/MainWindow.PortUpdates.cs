@@ -269,6 +269,16 @@ public sealed partial class MainWindow
         if (PreferencesPane.IsOpen || _launchLoadingScreenOpen)
             return;
         SetMainInteractive(false);
-        PreferencesPane.Open(SettingsButton, _reduceMotion, _text.Get, "updates");
+        try
+        {
+            PreferencesPane.Open(SettingsButton, _reduceMotion, _text.Get, "updates");
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException
+                                          or System.Runtime.InteropServices.COMException)
+        {
+            // 面板没开成时必须把交互还回去，否则主界面永久置灰。
+            LauncherLog.Write("ui", $"打开更新面板失败：{error.Message}");
+            RefreshMainInteractive();
+        }
     }
 }

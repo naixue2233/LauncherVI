@@ -596,6 +596,15 @@ internal sealed class LauncherPluginHost
         }
 
         string assemblyPath = Path.GetFullPath(Path.Combine(folder, manifest.EntryAssembly));
+        // 清单里的 entryAssembly 是插件自己写的，不能让它把加载路径指到插件目录外面：
+        // "..\..\..\Windows\System32\x.dll" 这种一样是合法相对路径。
+        if (!LauncherPaths.TryResolveInside(Path.GetFullPath(folder), assemblyPath, out _))
+        {
+            loaded.Error = $"入口程序集越出插件目录：{manifest.EntryAssembly}";
+            _plugins.Add(loaded);
+            LauncherLog.Write("plugins", $"{name}：{loaded.Error}");
+            return;
+        }
         if (!File.Exists(assemblyPath))
         {
             loaded.Error = $"入口程序集不存在：{manifest.EntryAssembly}";

@@ -91,6 +91,8 @@ internal static class LauncherNet
         IProgress<(long Received, long Total)>? progress, CancellationToken cancellation,
         string? expectedSha256 = null, TimeSpan? idleTimeout = null)
     {
+        // 不传就按 30 秒读空闲算：以前默认 null = 永不超时，卡住的连接会让下载永久挂着。
+        idleTimeout ??= TimeSpan.FromSeconds(30);
         LauncherPaths.EnsureDir(Path.GetDirectoryName(destination) ?? LauncherPaths.DownloadDir);
         string part = destination + ".part";
         long start = 0;

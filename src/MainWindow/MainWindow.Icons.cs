@@ -17,8 +17,10 @@ public sealed partial class MainWindow
 
     private void StartIconPrefetch()
     {
+        // 只 Cancel 不 Dispose：上一轮预取任务可能还挂在 gate.WaitAsync(token) 上，
+        // 提前 Dispose 会把它变成 ObjectDisposedException（虽然被吞，但那一轮预取就废了）。
+        // CTS 没有非托管句柄，交给 GC 回收即可。
         _iconPrefetchAction?.Cancel();
-        _iconPrefetchAction?.Dispose();
         _iconPrefetchAction = new CancellationTokenSource();
         var token = _iconPrefetchAction.Token;
         int generation = ++_iconPrefetchGeneration;
