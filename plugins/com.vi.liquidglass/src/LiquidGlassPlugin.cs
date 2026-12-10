@@ -4,8 +4,10 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.UI;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace LauncherV.LiquidGlass;
 
@@ -50,6 +52,7 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     private Color _lastSoft;
     private Color _lastLine;
     private bool _restoreGlass;
+    private bool _brushSaysGlass;
     private bool _themeDeniedLogged;
     private FrameworkElement? _paintedPage;
     private int _misses;
@@ -66,8 +69,9 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
             _theme = host.Theme;
             _theme.Changed += Theme_Changed;
 
-            // 宿主自己会持久化调色板覆盖：只要有 Soft 这一键，上次就是玻璃档，直接恢复。
-            _restoreGlass = _theme.BrushOverrides.ContainsKey(ThemeBrushKeys.Soft);
+            // 兜底猜测：宿主会持久化调色板覆盖，有 Soft 键就说明上次在玻璃档。
+            // 玩家显式选择在 CreateOverlay 里读到（那里才有 IPluginSettings）。
+            _brushSaysGlass = _theme.BrushOverrides.ContainsKey(ThemeBrushKeys.Soft);
         }
         catch (Exception ex)
         {
@@ -83,9 +87,10 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
         _overlay = context;
         _queue = DispatcherQueue.GetForCurrentThread();
 
-        // 宿主在 Initialize 之后才 RestoreBrushOverrides，所以 Initialize 里那次判断必空；
-        // 真正可信的「上次是玻璃档」只能来自插件自己的 settings。
-        if (context.Settings.Get(SettingKey) == GlassValue)
+        // 玩家显式选过的档优先（host = 系统样式）；只有从没选过才回到调色板猜测，
+        // 否则「选过 Windows 11、后来又残留画刷覆盖」的机器会一启动就跳回玻璃。
+        string? saved = context.Settings.Get(SettingKey);
+        if (saved is null ? _brushSaysGlass : string.Equals(saved, GlassValue, StringComparison.OrdinalIgnoreCase))
             _restoreGlass = true;
 
         // 1x1 透明 Canvas 只是"我在视觉树里"的锚点：不占位、不吃点击。
@@ -125,7 +130,13 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
 
         // 宿主是先改画刷、发 Changed、再继续给设置卡片套自己的样式；
         // 在事件里同步重刷会被它随后那一步盖回去。排到 Low 优先级，等它这一轮收工再刷。
-        if (_queue is not null && _queue.TryEnqueue(DispatcherQueuePriority.Low, () => Apply(page, force: true)))
+        if (_queue is not null &&
+            _queue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                // 排队期间玩家可能已经切回宿主档：那时不能再把漆刷回去。
+                if (_glassOn)
+                    Apply(page, force: true);
+            }))
         {
             // 宿主那一轮收工后还会再套一次自己的卡片样式（实测把漆盖掉，像素回到原色），
             // 所以再补一次延后重刷。只补一次，不做持续轮询，否则就是 400ms 一次的重绘风暴。
@@ -199,6 +210,11 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
         {
             XamlRoot? root = _anchor?.XamlRoot;
             if (root is null)
+                return;
+
+            // 玩家正拉着下拉时绝不能动选中项：Tick 一旦把 SelectedItem 按回玻璃，
+            // 等于替玩家重选，表现为「切到 Windows 11 又自己跳回 Liquid Glass」。
+            if (_armed)
                 return;
 
             // 设置页关掉后整棵子树被丢掉，缓存里那个 ComboBox 已经脱离视觉树：
@@ -275,10 +291,12 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     private void EnsureGlassItem(ComboBox combo)
     {
         // 幂等重订阅：Stop() 里 DetachCombo 退过订，项已存在时不能跳过订阅。
-        // 意图 = 「用户拉开过下拉」+「下拉关上」：宿主写回 SelectedIndex 引起的关闭
-        // 没有前置 Opened，据此挡掉（DropDownClosed 本身也会被程序关闭触发）。
-        combo.DropDownOpened -= Combo_DropDownOpened;
-        combo.DropDownOpened += Combo_DropDownOpened;
+        // 意图只认「玩家自己动手」：宿主重建设置页时程序化的开合也会走 Opened/Closed，
+        // 拿 Opened 当信号会在启动那一刻就把玻璃档写成 host（实测启动即两条 want=False）。
+        combo.PointerPressed -= Combo_UserPoked;
+        combo.PointerPressed += Combo_UserPoked;
+        combo.KeyDown -= Combo_UserKeyed;
+        combo.KeyDown += Combo_UserKeyed;
         combo.DropDownClosed -= Combo_DropDownClosed;
         combo.DropDownClosed += Combo_DropDownClosed;
 
@@ -297,7 +315,8 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     {
         if (_combo is not null)
         {
-            _combo.DropDownOpened -= Combo_DropDownOpened;
+            _combo.PointerPressed -= Combo_UserPoked;
+            _combo.KeyDown -= Combo_UserKeyed;
             _combo.DropDownClosed -= Combo_DropDownClosed;
         }
         _armed = false;
@@ -317,12 +336,13 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     private static bool IsGlassSelected(ComboBox combo) =>
         combo.SelectedItem is ComboBoxItem { Tag: string tag } && tag == GlassTag;
 
-    // 意图只认「用户拉开过下拉、随后关上」这一对事件：宿主重建设置页时会写回
-    // SelectedIndex 并伴随一次程序关闭，那条路径没有对应的 Opened。
-    private void Combo_DropDownOpened(object? sender, object args)
+    // 意图只认「玩家自己按下下拉」：程序化开合（宿主重建面板时的写回）不该产生意图。
+    private void Combo_UserPoked(object sender, PointerRoutedEventArgs e) => _armed = true;
+
+    private void Combo_UserKeyed(object sender, KeyRoutedEventArgs e)
     {
-        _armed = true;
-        _overlay?.Log.Info("[liquid-glass] 下拉打开");
+        if (e.Key is VirtualKey.Space or VirtualKey.Enter or VirtualKey.F4)
+            _armed = true;
     }
 
     private void Combo_DropDownClosed(object? sender, object args)
@@ -340,6 +360,10 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
             Apply(_anchor?.XamlRoot?.Content as FrameworkElement);
         else
             Restore();
+
+        // 实时生效：宿主这一轮还会套自己的样式，延后 120ms 补一次，
+        // 玩家不用关掉设置页再重新打开才看到变化。
+        ScheduleRepaint(120);
     }
 
     // ---------------------------------------------------------------- 玻璃配方
