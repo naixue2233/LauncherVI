@@ -45,8 +45,12 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     private ElementTheme _appliedTheme;
     private bool _glassOn;
     private bool _silent;
-    private bool _themeDeniedLogged;
+    private bool _armed;
+    private bool _paletteSet;
+    private Color _lastSoft;
+    private Color _lastLine;
     private bool _restoreGlass;
+    private bool _themeDeniedLogged;
     private FrameworkElement? _paintedPage;
     private int _misses;
 
@@ -78,6 +82,11 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     {
         _overlay = context;
         _queue = DispatcherQueue.GetForCurrentThread();
+
+        // 宿主在 Initialize 之后才 RestoreBrushOverrides，所以 Initialize 里那次判断必空；
+        // 真正可信的「上次是玻璃档」只能来自插件自己的 settings。
+        if (context.Settings.Get(SettingKey) == GlassValue)
+            _restoreGlass = true;
 
         // 1x1 透明 Canvas 只是"我在视觉树里"的锚点：不占位、不吃点击。
         _anchor = new Canvas
@@ -111,8 +120,40 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     {
         if (!_glassOn)
             return;
-        if (_anchor?.XamlRoot?.Content is FrameworkElement page)
-            Apply(page);
+        if (_anchor?.XamlRoot?.Content is not FrameworkElement page)
+            return;
+
+        // 宿主是先改画刷、发 Changed、再继续给设置卡片套自己的样式；
+        // 在事件里同步重刷会被它随后那一步盖回去。排到 Low 优先级，等它这一轮收工再刷。
+        if (_queue is not null && _queue.TryEnqueue(DispatcherQueuePriority.Low, () => Apply(page, force: true)))
+        {
+            // 宿主那一轮收工后还会再套一次自己的卡片样式（实测把漆盖掉，像素回到原色），
+            // 所以再补一次延后重刷。只补一次，不做持续轮询，否则就是 400ms 一次的重绘风暴。
+            ScheduleRepaint(300);
+            return;
+        }
+
+        Apply(page, force: true);
+    }
+
+    /// <summary>
+    /// 一次性延后重刷：抢在宿主最后一步样式套用之后落漆。
+    /// </summary>
+    private void ScheduleRepaint(int delayMs)
+    {
+        if (_queue is null)
+            return;
+
+        DispatcherQueueTimer timer = _queue.CreateTimer();
+        timer.Interval = TimeSpan.FromMilliseconds(delayMs);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (_glassOn && _anchor?.XamlRoot?.Content is FrameworkElement page)
+                Apply(page, force: true);
+        };
+        timer.Start();
     }
 
     private void Start()
@@ -133,6 +174,9 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     {
         _timer?.Stop();
         DetachCombo();
+        // 窗口隐藏再显示时 Restore 会把漆清掉，但「玩家选的是玻璃档」这个意图要留住，
+        // 否则重新加载后永久停在 Windows 11。
+        _restoreGlass |= _glassOn;
         Restore();
     }
 
@@ -157,7 +201,14 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
             if (root is null)
                 return;
 
-            _combo ??= FindCombo(root);
+            // 设置页关掉后整棵子树被丢掉，缓存里那个 ComboBox 已经脱离视觉树：
+            // 必须重新找，否则新下拉永远只有宿主那两项。
+            if (_combo is null || _combo.XamlRoot is null)
+            {
+                DetachCombo();
+                _combo = FindCombo(root);
+            }
+
             if (_combo is null)
             {
                 if (_misses++ < 3)
@@ -176,15 +227,30 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
 
             if ((_restoreGlass || _glassOn) && !IsGlassSelected(_combo))
             {
-                _restoreGlass = false;
                 _silent = true;
-                _combo.SelectedItem = FindGlassItem(_combo);
-                _silent = false;
+                try
+                {
+                    _combo.SelectedItem = FindGlassItem(_combo);
+                }
+                finally
+                {
+                    _silent = false;
+                }
+
+                // 静默换选中项不会走 Combo_DropDownClosed，光改下拉不改画面：
+                // 只在"还没刷过漆"时补一次，避免宿主每次写回都触发一轮全量重刷。
+                if (!_glassOn && root.Content is FrameworkElement restoredPage)
+                    Apply(restoredPage, force: true);
             }
 
-            if (_glassOn && root.Content is FrameworkElement page)
+            // Stop() 里 Restore() 会把漆擦掉、但把意图留在 _restoreGlass；选中项此时
+            // 可能已经是玻璃项，光靠 SelectionChanged 那条路就永远补不回来。
+            bool wantPaint = _restoreGlass || _glassOn;
+            _restoreGlass = false;
+
+            if (wantPaint && root.Content is FrameworkElement page)
             {
-                if (pageRebuilt || page.ActualTheme != _appliedTheme)
+                if (!_glassOn || pageRebuilt || page.ActualTheme != _appliedTheme)
                     Apply(page);
             }
         }
@@ -208,6 +274,14 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
 
     private void EnsureGlassItem(ComboBox combo)
     {
+        // 幂等重订阅：Stop() 里 DetachCombo 退过订，项已存在时不能跳过订阅。
+        // 意图 = 「用户拉开过下拉」+「下拉关上」：宿主写回 SelectedIndex 引起的关闭
+        // 没有前置 Opened，据此挡掉（DropDownClosed 本身也会被程序关闭触发）。
+        combo.DropDownOpened -= Combo_DropDownOpened;
+        combo.DropDownOpened += Combo_DropDownOpened;
+        combo.DropDownClosed -= Combo_DropDownClosed;
+        combo.DropDownClosed += Combo_DropDownClosed;
+
         if (FindGlassItem(combo) is not null)
             return;
 
@@ -216,14 +290,17 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
             Tag = GlassTag,
             Content = GlassLabel,
         });
-        combo.SelectionChanged += Combo_SelectionChanged;
         _overlay?.Log.Info("[liquid-glass] 已把 Liquid Glass 追加到窗口风格下拉");
     }
 
     private void DetachCombo()
     {
         if (_combo is not null)
-            _combo.SelectionChanged -= Combo_SelectionChanged;
+        {
+            _combo.DropDownOpened -= Combo_DropDownOpened;
+            _combo.DropDownClosed -= Combo_DropDownClosed;
+        }
+        _armed = false;
         _combo = null;
     }
 
@@ -240,12 +317,22 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     private static bool IsGlassSelected(ComboBox combo) =>
         combo.SelectedItem is ComboBoxItem { Tag: string tag } && tag == GlassTag;
 
-    private void Combo_SelectionChanged(object sender, SelectionChangedEventArgs args)
+    // 意图只认「用户拉开过下拉、随后关上」这一对事件：宿主重建设置页时会写回
+    // SelectedIndex 并伴随一次程序关闭，那条路径没有对应的 Opened。
+    private void Combo_DropDownOpened(object? sender, object args)
     {
-        if (_silent)
+        _armed = true;
+        _overlay?.Log.Info("[liquid-glass] 下拉打开");
+    }
+
+    private void Combo_DropDownClosed(object? sender, object args)
+    {
+        if (_silent || !_armed || sender is not ComboBox combo)
             return;
 
-        bool want = sender is ComboBox combo && IsGlassSelected(combo);
+        _armed = false;
+        bool want = IsGlassSelected(combo);
+        _overlay?.Log.Info($"[liquid-glass] 选择变更：want={want}");
         _overlay?.Settings.Set(SettingKey, want ? GlassValue : HostValue);
         _overlay?.Settings.Save();
 
@@ -257,12 +344,17 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
 
     // ---------------------------------------------------------------- 玻璃配方
 
-    private void Apply(FrameworkElement? page)
+    private void Apply(FrameworkElement? page, bool force = false)
     {
         if (page is null)
             return;
 
-        Restore();
+        // 宿主每次重绘都会 RaiseThemeChanged，无条件全量重刷会掉帧：状态没变就不动。
+        if (!force && _glassOn && ReferenceEquals(page, _paintedPage) &&
+            page.ActualTheme == _appliedTheme && _borders.Count > 0 && !AnyDetached())
+            return;
+
+        Restore(keepPalette: true);
         _glassOn = true;
         _appliedTheme = page.ActualTheme;
         _paintedPage = page;
@@ -306,6 +398,8 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
             if (combo.CornerRadius.TopLeft < ControlRadius)
                 combo.CornerRadius = new CornerRadius(ControlRadius);
         }
+
+        _overlay?.Log.Info($"[liquid-glass] apply force={force} borders={_borders.Count} combos={_combos.Count} dark={dark}");
     }
 
     /// <summary>
@@ -324,6 +418,18 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
             Color soft = WithAlpha(tint, dark ? 0.55 : 0.78);
             Color line = WithAlpha(ink, dark ? 0.16 : 0.12);
 
+            // 值没变、且宿主手上还是这一套时才跳过：OverrideBrush 会让宿主重绘、重绘又回到
+            // Theme_Changed，反复写同样的颜色会把这条链变成自激循环（日志里 180ms 一次的
+            // apply 就是它）；但 Restore() 会清掉宿主的覆盖，所以必须确认覆盖还在才敢跳过。
+            bool stillSet =
+                _theme.BrushOverrides.TryGetValue(ThemeBrushKeys.Soft, out Color current) && current == soft;
+            if (stillSet && _paletteSet && soft == _lastSoft && line == _lastLine)
+                return;
+
+            _paletteSet = true;
+            _lastSoft = soft;
+            _lastLine = line;
+
             bool granted = _theme.OverrideBrush(ThemeBrushKeys.Soft, soft);
             _theme.OverrideBrush(ThemeBrushKeys.Line, line);
 
@@ -340,7 +446,7 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
         }
     }
 
-    private void Restore()
+    private void Restore(bool keepPalette = false)
     {
         foreach (PaintedBorder p in _borders)
             p.Restore();
@@ -349,24 +455,27 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
             p.Restore();
         _combos.Clear();
 
-        try
+        if (!keepPalette)
         {
-            _theme?.ClearBrushOverrides();
-        }
-        catch
-        {
-            // 宿主没有该能力时忽略：视觉树已经还原干净了。
+            try
+            {
+                _theme?.ClearBrushOverrides();
+            }
+            catch
+            {
+                // 宿主没有该能力时忽略：视觉树已经还原干净了。
+            }
         }
 
         _glassOn = false;
     }
 
     /// <summary>
-    /// 卡片判定：定义了自己的 Style、圆角 ≥ 10、内边距 ≥ 12。头像胶囊是 8,6 的
-    /// Padding、按钮虽然半径 32 但内边距小，都会被这条排掉。
+    /// 卡片判定：圆角 ≥ 10、内边距 ≥ 12。不再要求带 Style —— 主页卡片是代码里 new 出来的
+    /// Border（不带 Style），以前被这条排掉，主页只有调色板变色、没有玻璃。
+    /// 头像胶囊是 8,6 的 Padding、按钮虽然半径 32 但内边距小，仍然被排掉。
     /// </summary>
     private static bool LooksLikeCard(Border border) =>
-        border.Style is not null &&
         border.CornerRadius.TopLeft >= 10 &&
         border.Padding.Left >= 12;
 
@@ -402,7 +511,16 @@ public sealed class LiquidGlassPlugin : ILauncherPlugin, IOverlaySurfaceProvider
     }
 
     /// <summary>宿主刷新后子元素会被换掉，用 XamlRoot 是否还在判断漆有没有失效。</summary>
-    private bool AnyDetached() => _borders.Count > 0 && _borders[0].IsAttached is false;
+    private bool AnyDetached()
+    {
+        foreach (PaintedBorder painted in _borders)
+        {
+            if (!painted.IsAttached)
+                return true;
+        }
+
+        return false;
+    }
 
     private sealed class PaintedBorder(Border target)
     {
