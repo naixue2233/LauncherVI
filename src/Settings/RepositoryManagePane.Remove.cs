@@ -88,6 +88,14 @@ public sealed partial class RepositoryManagePane
             Reload();
             RepositoryStateChanged?.Invoke(this, EventArgs.Empty);
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                          or InvalidOperationException or ObjectDisposedException)
+        {
+            // async void：删除过程中任何异常都必须收口，否则直接崩进程。
+            LauncherLog.Write("repo", $"卸载 {repository.Repo} 失败：{error.Message}");
+            Notice(string.Format(CultureInfo.CurrentCulture, _loc("repoManageFailed"), error.Message));
+            Reload();
+        }
         finally
         {
             _busy = false;

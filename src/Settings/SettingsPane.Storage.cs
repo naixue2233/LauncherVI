@@ -303,6 +303,13 @@ public sealed partial class SettingsPane
             }
             StorageCacheStatus.Text = message.ToString();
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                                          or InvalidOperationException or ObjectDisposedException)
+        {
+            // async void：异常逃出事件处理器会立刻崩进程，必须在这里收口。
+            LauncherLog.Write("settings", $"清理旧版缓存失败：{error.Message}");
+            StorageCacheStatus.Text = StorageText("settingsOldCacheFailed", "清理失败，详情见日志。");
+        }
         finally
         {
             _storageBusy = false;

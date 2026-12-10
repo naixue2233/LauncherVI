@@ -150,6 +150,9 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _closed = true;
+            // 先掐掉生命周期令牌：之后任何依赖它的等待都会走取消分支，
+            // 而不是在 _lifetime 已经 Dispose 之后还继续等下去。
+            _lifetime.Cancel();
             // 关窗口时把端口进程树一起带走：Darner 会自己再拉起 preload 子进程，
             // 不收拾就会在任务管理器里越堆越多。
             CancelPendingLaunch();
@@ -159,7 +162,7 @@ public sealed partial class MainWindow : Window
                 root.Changed -= ContentRoot_Changed;
             DisposeAppearance();
             _themePreviewCancellation?.Cancel();
-            _themePreviewCancellation?.Dispose();
+            _themePreviewCancellation = null;
             _themeSoundPlayer.Dispose();
             ThemePlayback.DisposePlayback();
             DisposeUpdateSupport();
@@ -168,7 +171,6 @@ public sealed partial class MainWindow : Window
             _infoWindowClient.Dispose();
             _greetingTimer.Stop();
             _accountTimer.Stop();
-            _lifetime.Cancel();
             _lifetime.Dispose();
         };
         ApplyWindowRatio();
@@ -561,6 +563,13 @@ public sealed partial class MainWindow : Window
         foreach (Control control in _spatialControls)
             control.IsTabStop = enabled;
     }
+
+    /// <summary>
+    /// 按当前真正打开的面板/动画重算主界面交互，而不是依赖"进入时置灰、退出时恢复"是否配对。
+    /// 任何可能被别的流程抢先改变状态的 finally 都应该调这个，而不是直接 SetMainInteractive(true)。
+    /// </summary>
+    private void RefreshMainInteractive() =>
+        SetMainInteractive(!_closed && !_launchLoadingScreenOpen && !_inlineLaunchLoading);
 
     private void ConfigureSpatialNavigation()
     {

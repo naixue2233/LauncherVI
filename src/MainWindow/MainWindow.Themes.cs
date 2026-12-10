@@ -19,6 +19,7 @@ public sealed partial class MainWindow
     private CancellationTokenSource? _themePreviewCancellation;
     private bool _launchLoadingScreenOpen;
     private bool _returningFromLaunchLoading;
+    private Task? _returningFromLaunchLoadingTask;
     private bool _inlineLaunchLoading;
     private bool _hasProtocolActivation;
     private bool _themeStoreUnavailable;
@@ -182,11 +183,11 @@ public sealed partial class MainWindow
             }
             finally
             {
-                if (!_closed && !_launchLoadingScreenOpen)
-                {
-                    SetMainInteractive(true);
+                // 不能只看"加载页有没有开"：预览期间被协议激活抢开加载页时，
+                // 这个 finally 曾经直接跳过恢复，主界面就永久点不动了。
+                RefreshMainInteractive();
+                if (!_closed)
                     LaunchButton.Focus(FocusState.Programmatic);
-                }
             }
             return;
         }
@@ -733,10 +734,20 @@ public sealed partial class MainWindow
             ResumeDeferredLauncherThemeRenderer();
             return;
         }
-        if (!_launchLoadingScreenOpen || _returningFromLaunchLoading)
+        if (!_launchLoadingScreenOpen)
             return;
+        if (_returningFromLaunchLoading)
+        {
+            // 已有一次收起在跑：把那个任务交给调用方 await，而不是直接返回让调用方
+            // 以为"已经收好了"就去改按钮状态、和正在跑的隐藏动画抢控件。
+            if (_returningFromLaunchLoadingTask is { } running)
+                await running.ConfigureAwait(true);
+            return;
+        }
 
         _returningFromLaunchLoading = true;
+        TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _returningFromLaunchLoadingTask = completion.Task;
         _themePreviewCancellation?.Cancel();
         _themePreviewCancellation?.Dispose();
         _themePreviewCancellation = null;
@@ -749,6 +760,8 @@ public sealed partial class MainWindow
             // 隐藏动画失败也必须把状态清掉：留在 true 会让按钮永久禁用、后续启动直接返回。
             _launchLoadingScreenOpen = false;
             _returningFromLaunchLoading = false;
+            _returningFromLaunchLoadingTask = null;
+            completion.TrySetResult(true);
         }
         ApplySettingsRail();
         if (_closed)

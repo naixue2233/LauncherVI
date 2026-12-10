@@ -90,6 +90,15 @@ internal static class LauncherProcess
 
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
+            // 重定向了 stdin 就得负责关掉，否则端口会一直等着"读一行"不回。
+            try
+            {
+                process.StandardInput.Close();
+            }
+            catch (Exception closeError) when (closeError is InvalidOperationException or IOException)
+            {
+                LauncherLog.Write("process", $"关闭 {Path.GetFileName(fileName)} stdin 失败：{closeError.Message}");
+            }
 
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             attempt.CancelAfter(timeout);
