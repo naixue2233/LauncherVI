@@ -1,4 +1,4 @@
-# 发布载荷的两件事，从 build-installer.ps1 里拆出来单独放，方便单独验证：
+﻿# 发布载荷的两件事，从 build-installer.ps1 里拆出来单独放，方便单独验证：
 #
 #   1) 运行时指纹 —— 自更新 zip 不带运行时，所以要能判断「清单假设的运行时」和
 #      「本机装着的运行时」是不是同一份。算法必须和 Updates\UpdateRuntimeIdentity.cs 完全一致：

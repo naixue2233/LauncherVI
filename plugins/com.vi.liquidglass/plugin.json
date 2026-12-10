@@ -1,0 +1,12 @@
+{
+  "id": "vi.liquidglass",
+  "name": "Liquid Glass 窗口风格",
+  "version": "2.0.0",
+  "author": "naixue233",
+  "description": "给「设置 → 个性化 → 窗口风格」加第四个选项 Liquid Glass：卡片浮起、可互动件玻璃、大圆角。契约 v5：配色走 IThemeService.OverrideBrush，质感走 overlay 视觉树，不改宿主代码，上游更新后仍然可用。",
+  "contractVersion": 5,
+  "entryAssembly": "LauncherV.LiquidGlass.dll",
+  "entryType": "LauncherV.LiquidGlass.LiquidGlassPlugin",
+  "overlay": true,
+  "capabilities": [ "theme.read", "theme.override" ]
+}
