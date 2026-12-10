@@ -8,5 +8,6 @@
   "entryAssembly": "LauncherV.LiquidGlass.dll",
   "entryType": "LauncherV.LiquidGlass.LiquidGlassPlugin",
   "overlay": true,
+  "defaultEnabled": false,
   "capabilities": [ "theme.read", "theme.override" ]
 }
