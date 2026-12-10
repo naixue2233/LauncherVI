@@ -398,14 +398,18 @@ internal sealed class LauncherSettings
     internal string RepoDirFor(string repo, string version, string buildId)
     {
         string root = EffectivePortsDir;
-        return root.Length == 0 ? string.Empty : Path.Combine(root, LauncherPaths.RepoSegment(repo), version, buildId);
+        return root.Length == 0
+            ? string.Empty
+            : Path.Combine(root, LauncherPaths.RepoSegment(repo), LauncherPaths.SafeSegment(version), LauncherPaths.SafeSegment(buildId));
     }
 
     /// <summary>某个项目某个版本的着色器子目录；着色器位置没定时是空串。</summary>
     internal string ShaderDirFor(string repo, string version)
     {
         string root = EffectiveShaderDir;
-        return root.Length == 0 ? string.Empty : Path.Combine(root, LauncherPaths.RepoSegment(repo), version);
+        return root.Length == 0
+            ? string.Empty
+            : Path.Combine(root, LauncherPaths.RepoSegment(repo), LauncherPaths.SafeSegment(version));
     }
 
     /// <summary>某个仓库的启动配置；没存过就返回空表，全部走 version.json 的默认值。</summary>
@@ -978,8 +982,31 @@ internal static class LauncherSettingsStore
                                           or NotSupportedException or ArgumentException)
         {
             LauncherLog.Write("settings", $"读取设置失败，改用默认值：{error.Message}");
+            QuarantineCorruptSettings();
         }
         return new LauncherSettings().Normalize();
+    }
+
+    /// <summary>
+    /// 设置文件解析失败时先把它改名留档，避免随后任意一次 Save 用默认值覆盖掉用户的配置。
+    /// 改名失败也只是记日志，读取仍然回落到默认值。
+    /// </summary>
+    private static void QuarantineCorruptSettings()
+    {
+        try
+        {
+            if (!File.Exists(LauncherPaths.SettingsFile))
+                return;
+
+            string backup = LauncherPaths.SettingsFile
+                + ".corrupt-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+            File.Move(LauncherPaths.SettingsFile, backup, overwrite: true);
+            LauncherLog.Write("settings", $"已把损坏的设置文件留档为 {Path.GetFileName(backup)}");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            LauncherLog.Write("settings", $"损坏设置留档失败：{error.Message}");
+        }
     }
 
     internal static bool Save(LauncherSettings settings)

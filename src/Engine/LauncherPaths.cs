@@ -411,6 +411,16 @@ internal static class LauncherPaths
         return string.IsNullOrWhiteSpace(text) ? "unknown" : text;
     }
 
+    /// <summary>
+    /// 单级目录名：在 <see cref="RepoSegment"/> 的基础上再挡掉 "." / ".." / 结尾点或空格，
+    /// 用于来自远端目录响应的版本号、构建号和相对路径段。
+    /// </summary>
+    internal static string SafeSegment(string? value)
+    {
+        string text = RepoSegment(value).TrimEnd('.', ' ');
+        return text.Length == 0 || text == "." || text == ".." ? "_" : text;
+    }
+
     /// <summary>Lowercase file-name safe slug, used for icon cache and port ids.</summary>
     internal static string Slugify(string? value)
     {
@@ -649,11 +659,20 @@ internal static class LauncherPaths
         }
     }
 
-    /// <summary>Open a folder or URL with the shell; never throws into the UI.</summary>
+    /// <summary>
+    /// Open a folder or URL with the shell; never throws into the UI.
+    /// 远程内容（仓库契约里的 dashboard.url 之类）只允许 http/https：UseShellExecute 会把
+    /// 任意 scheme 交给系统注册的处理器（file://、ms-*、search-ms: 都能被拿来做诱导执行）。
+    /// </summary>
     internal static void OpenExternal(string target)
     {
         if (string.IsNullOrWhiteSpace(target))
             return;
+        if (!IsAllowedShellTarget(target))
+        {
+            LauncherLog.Write("paths", $"拒绝打开非 http(s) 目标：{target}");
+            return;
+        }
         try
         {
             Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
@@ -662,6 +681,17 @@ internal static class LauncherPaths
         {
             // No handler registered: the caller already showed the path.
         }
+    }
+
+    /// <summary>URL 只放 http/https；本地路径（绝对路径）仍允许——那是"打开文件夹"那一档。</summary>
+    private static bool IsAllowedShellTarget(string target)
+    {
+        if (target.Length >= 2 && target[1] == ':')
+            return true;   // 盘符路径，交给 shell 打开 / 浏览
+        if (!target.Contains("://", StringComparison.Ordinal))
+            return true;   // 相对/裸路径：沿用原行为（调用方都是本地文件）
+        return Uri.TryCreate(target, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
     }
 
     internal static void RevealInExplorer(string path)

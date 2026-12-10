@@ -55,6 +55,10 @@ internal static class RepositoryExtras
     /// <summary>单个下载的硬上限：只用来挡住契约里写错的地址，正常归档远小于它。</summary>
     private const long MaxDownloadBytes = 4L * 1024 * 1024 * 1024;
 
+    /// <summary>本地调试放行"没有 sha256 的可选文件"；默认拒绝。</summary>
+    private static bool AllowUnverifiedExtras =>
+        Environment.GetEnvironmentVariable("LAUNCHER_ALLOW_UNVERIFIED_EXTRAS") == "1";
+
     /// <summary>端口自己的下载子命令最长跑多久（老契约里它可能要下几百 MB）。</summary>
     private static readonly TimeSpan CommandTimeout = TimeSpan.FromMinutes(20);
 
@@ -336,7 +340,17 @@ internal static class RepositoryExtras
             }
             written.Add(destination);
             if (file.Sha256.Length == 0)
+            {
+                // 目录响应本身没有签名，期望哈希也来自同一份响应，所以"没有哈希"等于完全不可校验。
+                // 默认拒绝安装未校验的可选文件；本地调试可显式放开。
+                if (!AllowUnverifiedExtras)
+                {
+                    return new(false,
+                        $"契约里 {name} 没有 sha256，拒绝安装未校验的文件（调试可设 LAUNCHER_ALLOW_UNVERIFIED_EXTRAS=1）");
+                }
+
                 verified = false;
+            }
         }
 
         return Judge(extra, target, verified, log);
