@@ -107,6 +107,8 @@ public sealed partial class MainWindow : Window
         };
         Root.PreviewKeyDown += SettingsPane_GlobalPreviewKeyDown;
         Root.PreviewKeyDown += RepositoryPanel_GlobalPreviewKeyDown;
+        InitializeDevMode();
+        PreferencesPane.DeveloperActionRequested += OnDeveloperActionRequested;
         PreferencesPane.Opened += (_, _) => ApplySettingsRail(reconcileDismissFocus: false);
         // 每次打开设置面板都重读一份账号弹幕偏好：弹幕插件里的 🎨 面板可能刚改过颜色 / 标签，
         // 两边改的是同一份数据，这里不能拿上次那份糊弄玩家。

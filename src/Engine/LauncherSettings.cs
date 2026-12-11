@@ -343,6 +343,12 @@ internal sealed class LauncherSettings
     public UpdateSettings Updates { get; set; } = new();
     public SaveSettings Saves { get; set; } = new();
 
+    /// <summary>
+    /// 键盘秘技（↑↑↓↓←→←→BA）解锁的本地开发者模式。只影响本机界面（关于页标 DEV），
+    /// 不参与更新校验、不上报、也不影响发布包行为。
+    /// </summary>
+    public bool DeveloperMode { get; set; }
+
     public Dictionary<string, CloneEntry> Clones { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, InstalledPort> Installed { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, string> SeenVersions { get; set; } = new(StringComparer.OrdinalIgnoreCase);

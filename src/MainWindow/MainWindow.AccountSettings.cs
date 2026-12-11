@@ -32,8 +32,11 @@ public sealed partial class MainWindow
             _accountPreferencesFetchedAt = DateTimeOffset.UtcNow;
             ApplyAccountPreferences(result, pushToPane: true);
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidDataException or LauncherAuthorizationUnavailableException)
+        catch (Exception error)
         {
+            // 原来只接网络/JSON 那几种类型：实际还会漏出 SocketException / 超时取消，
+            // 而这是 async void，漏一个就把整个启动器带走（12-11 12:18 那次退出就是这么来的）。
+            LauncherLog.Write("account", $"读取账号弹幕偏好失败：{error.GetType().Name} — {error.Message}");
             if (!_closed) PreferencesPane.SetAccountPreferences(null, _text.Get("accountPreferenceUnavailable"));
         }
     }
@@ -66,8 +69,9 @@ public sealed partial class MainWindow
                 ApplyAccountPreferences(result, pushToPane: true, _text.Get("accountPreferenceSaved"));
             }
         }
-        catch (Exception error) when (error is HttpRequestException or IOException or JsonException or InvalidDataException or LauncherAuthorizationUnavailableException)
+        catch (Exception error)
         {
+            LauncherLog.Write("account", $"保存账号弹幕偏好失败：{error.GetType().Name} — {error.Message}");
             if (!_closed) PreferencesPane.SetAccountPreferencesSaving(false, _text.Get("accountPreferenceSaveFailed"));
         }
     }

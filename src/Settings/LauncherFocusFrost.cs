@@ -308,6 +308,14 @@ internal sealed class LauncherFocusFrost
             ApplyEntryBrush(entry);
     }
 
+    /// <summary>
+    /// 焦点层当前挂的是不是真毛玻璃。AcrylicBrush 所在的节点只要参与 UIElement.Opacity 动画，
+    /// WinUI 就把它塞进离屏 alpha 层，合成器取不到底图的那一帧退回近黑/空帧，
+    /// 表现就是「弹幕展开、焦点切换时按钮上黑一下」。
+    /// </summary>
+    private static bool UsesAcrylic(FrostEntry entry) =>
+        ReferenceEquals(entry.FrostLayer.Background, entry.FrostBrush);
+
     /// <summary>按当前档位决定焦点层用毛玻璃还是实色 tint；只在引用不同时才换，避免每帧重设背景。</summary>
     private void ApplyEntryBrush(FrostEntry entry)
     {
@@ -430,7 +438,10 @@ internal sealed class LauncherFocusFrost
         entry.OpacityStoryboard?.Stop();
         entry.OpacityStoryboard = null;
 
-        if (!animate || _reduceMotion || !entry.FrostLayer.IsLoaded)
+        // 毛玻璃档干脆不做淡入淡出：AcrylicBrush 参与 UIElement.Opacity 动画时，
+        // 合成器取不到底图的那一帧会闪黑，弹幕面板展开/收起这种高频焦点切换上肉眼可见。
+        // 状态确定后一次性出现/消失，动画期窗口内霜化层始终是折叠的。
+        if (!animate || _reduceMotion || !entry.FrostLayer.IsLoaded || UsesAcrylic(entry))
         {
             entry.FrostLayer.Opacity = targetOpacity;
             entry.FrostLayer.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
@@ -469,6 +480,7 @@ internal sealed class LauncherFocusFrost
                 entry.FrostLayer.Visibility = Visibility.Collapsed;
             entry.OpacityStoryboard = null;
             storyboard.Stop();
+            ApplyEntryBrush(entry);
         };
         storyboard.Begin();
     }

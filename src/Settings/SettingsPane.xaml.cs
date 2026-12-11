@@ -108,6 +108,7 @@ public sealed partial class SettingsPane : UserControl
     public SettingsPane()
     {
         InitializeComponent();
+        DeveloperControl.ActionRequested += DeveloperControl_ActionRequested;
         ThemeStoreControl.PackInstalled += () => ThemePackStoreInstalled?.Invoke(this, EventArgs.Empty);
         ThemeStoreControl.SetActiveRequested += ThemeStoreSetActiveRequested;
         // 「仓库」页的卸载 / 切换版本与「前往选择仓库」都从这里转给外壳：
@@ -128,19 +129,19 @@ public sealed partial class SettingsPane : UserControl
         // 「仓库」分类已移除（仓库选择由主页的仓库按钮负责）；「更新」保留，排在「关于」上方。
         _categories = [GeneralButton, AccountButton, PersonalizationButton, WidgetsButton, ConnectionButton,
             GameDirectoryButton, LaunchParamsButton, SavesButton, RepositoryButton, PrecompileButton, UpdatesButton,
-            PluginsButton, AboutButton];
+            PluginsButton, AboutButton, DeveloperButton];
         _categoryMarkers = [GeneralMarker, AccountMarker, PersonalizationMarker, WidgetsMarker, ConnectionMarker,
             GameDirectoryMarker, LaunchParamsMarker, SavesMarker, RepositoryMarker, PrecompileMarker, UpdatesMarker,
-            PluginsMarker, AboutMarker];
+            PluginsMarker, AboutMarker, DeveloperMarker];
         _categoryIcons = [GeneralIcon, AccountIcon, PersonalizationIcon, WidgetsIcon, ConnectionIcon,
             GameDirectoryIcon, LaunchParamsIcon, SavesIcon, RepositoryIcon, PrecompileIcon, UpdatesIcon,
-            PluginsIcon, AboutIcon];
+            PluginsIcon, AboutIcon, DeveloperIcon];
         _categoryTexts = [GeneralText, AccountText, PersonalizationText, WidgetsText, ConnectionText,
             GameDirectoryText, LaunchParamsText, SavesText, RepositoryText, PrecompileText, UpdatesText,
-            PluginsText, AboutText];
+            PluginsText, AboutText, DeveloperText];
         _categoryChevrons = [GeneralChevron, AccountChevron, PersonalizationChevron, WidgetsChevron, ConnectionChevron,
             GameDirectoryChevron, LaunchParamsChevron, SavesChevron, RepositoryChevron, PrecompileChevron, UpdatesChevron,
-            PluginsChevron, AboutChevron];
+            PluginsChevron, AboutChevron, DeveloperChevron];
         _markerInitialized = new bool[_categories.Length];
         foreach (var button in _categories)
             _focusFrost.Attach(button);
@@ -188,10 +189,22 @@ public sealed partial class SettingsPane : UserControl
         ThemeStatusBarScaleSlider.LostFocus += (_, _) => StopSliderRepeatSound();
         UiScaleNumberBox.Minimum = LauncherAppearanceSettings.MinimumUiScale;
         UiScaleNumberBox.Maximum = LauncherAppearanceSettings.MaximumUiScale;
-        AboutVersionValue.Text = LauncherBuildInfo.DisplayVersion;
+        AboutVersionValue.Text = AboutVersionText();
     }
 
     public event EventHandler? Dismissed;
+
+    /// <summary>
+    /// 关于页的版本号文本：开发者模式（键盘秘技 ↑↑↓↓←→←→BA 解锁）下追加 DEV 标记。
+    /// 版本号本身来自 InformationalVersion，Debug 构建自带 naixue2233-DEV.rc 后缀。
+    /// </summary>
+    private static string AboutVersionText() =>
+        LauncherSettingsStore.Current.DeveloperMode
+            ? LauncherBuildInfo.DisplayVersion + " · DEV"
+            : LauncherBuildInfo.DisplayVersion;
+
+    /// <summary>开发者模式开关后重刷关于页，避免要重开设置面板才看到 DEV 标记。</summary>
+    internal void RefreshAboutVersion() => AboutVersionValue.Text = AboutVersionText();
     internal event EventHandler? Opened;
     internal event EventHandler? BackNavigationRequested;
     /// <summary>
@@ -290,7 +303,9 @@ public sealed partial class SettingsPane : UserControl
         bool full = effects == AppearanceMotionEffects.Full || highContrast;
         // 整窗遮罩也要毛玻璃：它压在云母/亚克力上面，做成实色 tint 就会把桌面糊成一片白，
         // 用户看到的就是「打开面板后背景没有模糊了」。只有极速档 / 高对比度才退成实色。
-        ApplyPaneTint(Backdrop, BackdropAcrylic, _backdropSpeedTint, full, opaque: highContrast);
+        // 遮罩层固定用实色 tint：它是覆盖整窗的最大一层，还要做透明度动画；挂亚克力时
+        // 合成层会随动画/摘挂重建，导致主界面闪一下或留下没刷新的方块。面板两层仍走毛玻璃。
+        ApplyPaneTint(Backdrop, BackdropAcrylic, _backdropSpeedTint, full: false, opaque: highContrast);
         ApplyPaneTint(DetailPane, DetailPaneAcrylic, _detailSpeedTint, full, opaque: true);
         ApplyPaneTint(NavigationSurface, PaneAcrylic, _navigationSpeedTint, full, opaque: true);
     }
@@ -370,6 +385,9 @@ public sealed partial class SettingsPane : UserControl
         GameDirectoryControl.ApplyLocalization(text);
         LaunchParamsControl.ApplyLocalization(text);
         PrecompileControl.ApplyLocalization(text);
+        DeveloperControl.ApplyLocalization(text);
+        DeveloperControl.Refresh(_appearance);
+        RefreshDeveloperModeVisibility();
         ThemeStoreControl.ApplyLocalization(text);
         UpdateControl.ApplyLocalization(text);
         PluginsControl.ApplyLocalization(text);
@@ -389,6 +407,9 @@ public sealed partial class SettingsPane : UserControl
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         PrecompileControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
+            (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
+            (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
+        DeveloperControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
             (Brush)Resources["TextBrush"], (Brush)Resources["MutedBrush"],
             (Brush)Resources["AccentStrongBrush"], (Brush)Resources["AccentSoftBrush"]);
         UpdateControl.ApplyPalette((Brush)Resources["CardBrush"], (Brush)Resources["LineBrush"],
@@ -793,7 +814,7 @@ public sealed partial class SettingsPane : UserControl
         AutomationProperties.SetName(SettingsRailToggle, _text("settingsRailToggle"));
         foreach (var pageCheckBox in SettingsRailPageCheckBoxes())
             AutomationProperties.SetName(pageCheckBox, pageCheckBox.Content?.ToString() ?? string.Empty);
-        AboutVersionValue.Text = LauncherBuildInfo.DisplayVersion;
+        AboutVersionValue.Text = AboutVersionText();
         RefreshAccountContent();
         _categoryTextSource = _text;
     }
@@ -1208,6 +1229,36 @@ public sealed partial class SettingsPane : UserControl
     private void DetailHost_SizeChanged(object sender, SizeChangedEventArgs args) =>
         DetailPaneClip.Rect = new Windows.Foundation.Rect(0, 0, args.NewSize.Width, args.NewSize.Height);
 
+    /// <summary>开发者页上的动作交给外壳执行（打开日志面板、导日志、开数据目录等），这里只发意图。</summary>
+    internal event Action<string>? DeveloperActionRequested;
+
+    private void DeveloperControl_ActionRequested(string action) => DeveloperActionRequested?.Invoke(action);
+
+    /// <summary>开发者栏只有解锁后才出现在左侧；关掉时如果正停在这一页，退回「关于」。</summary>
+    internal void RefreshDeveloperModeVisibility()
+    {
+        var visibility = LauncherSettingsStore.Current.DeveloperMode ? Visibility.Visible : Visibility.Collapsed;
+        CategoryGroupDev.Visibility = visibility;
+        DeveloperButton.Visibility = visibility;
+
+        if (visibility == Visibility.Collapsed && _selectedIndex == Array.IndexOf(_categories, DeveloperButton))
+            SelectCategory(Array.IndexOf(_categories, AboutButton));
+    }
+
+    /// <summary>开发者页上的状态快照重新取一次（释放工作集、复制信息之后调用）。</summary>
+    internal void RefreshDeveloperSnapshot()
+    {
+        if (DeveloperControl.Visibility == Visibility.Visible)
+            DeveloperControl.Refresh(_appearance);
+    }
+
+    /// <summary>把诊断工具的输出写到开发者页上（网络自检、可视化树摘要）。</summary>
+    internal void SetDeveloperExtra(string text)
+    {
+        if (DeveloperControl.Visibility == Visibility.Visible)
+            DeveloperControl.SetExtra(text);
+    }
+
     private void CategoryButton_Click(object sender, RoutedEventArgs args)
     {
         if (sender is Button button)
@@ -1545,6 +1596,7 @@ public sealed partial class SettingsPane : UserControl
         bool precompile = Is(PrecompileButton);
         bool updates = Is(UpdatesButton);
         bool plugins = Is(PluginsButton);
+        bool developer = Is(DeveloperButton);
 
         AccountScrollViewer.Visibility = account ? Visibility.Visible : Visibility.Collapsed;
         GeneralSettingsScrollViewer.Visibility = general ? Visibility.Visible : Visibility.Collapsed;
@@ -1563,6 +1615,9 @@ public sealed partial class SettingsPane : UserControl
         PrecompileControl.Visibility = precompile ? Visibility.Visible : Visibility.Collapsed;
         UpdatesPageScrollViewer.Visibility = updates ? Visibility.Visible : Visibility.Collapsed;
         PluginsControl.Visibility = plugins ? Visibility.Visible : Visibility.Collapsed;
+        DeveloperControl.Visibility = developer ? Visibility.Visible : Visibility.Collapsed;
+        if (developer)
+            DeveloperControl.Refresh(_appearance);
     }
 
     private void UpdateCategoryContent(bool suppressChildEntrance = false)
@@ -2327,7 +2382,17 @@ public sealed partial class SettingsPane : UserControl
         AddSpline(DrawerTranslation, nameof(TranslateTransform.X), DrawerTranslation.X, opening ? 0 : closedDrawerOffset, durationMs);
         // 遮罩收尾和抽屉退场用同一个时长：遮罩先归零、抽屉还压在主界面上那段，
         // 合成基线一直在动，DWM 会多采一次；两端对齐就只剩一个退场动作。
-        AddSpline(Backdrop, nameof(UIElement.Opacity), Backdrop.Opacity, opening ? 1 : 0, opening ? 190 : durationMs);
+        if (ScrimSnapsInsteadOfFading)
+        {
+            // 亚克力遮罩做 Opacity 动画时合成层会重采样系统 backdrop，退场瞬间主界面整体闪一下。
+            LauncherLog.Write("backdrop", $"settings 遮罩直接置位（{Backdrop.Background?.GetType().Name ?? "null"} 不做透明度动画）opening={opening}");
+            Backdrop.Opacity = opening ? 1 : 0;
+        }
+        else
+        {
+            // 不从 Backdrop.Opacity 取起始值：Storyboard.Stop() 会把动画属性回退到基础值，读到的可能是 0。
+            AddSpline(Backdrop, nameof(UIElement.Opacity), opening ? 0 : 1, opening ? 1 : 0, opening ? 190 : durationMs);
+        }
         storyboard.Completed += (_, _) => CompleteAnimation(opening, generation);
         _activeStoryboard = storyboard;
         storyboard.Begin();
@@ -2351,6 +2416,9 @@ public sealed partial class SettingsPane : UserControl
             storyboard.Children.Add(anim);
         }
     }
+    /// <summary>遮罩是亚克力/未知画刷时不做 Opacity 动画，直接置位，避免合成层重采样 backdrop。</summary>
+    private bool ScrimSnapsInsteadOfFading => Backdrop.Background is not SolidColorBrush;
+
     private void CompleteAnimation(bool opening, int generation)
     {
         if (generation != _animationGeneration) return;
@@ -2384,7 +2452,7 @@ public sealed partial class SettingsPane : UserControl
         DetailPane.Visibility = Visibility.Collapsed;
         DrawerTranslation.X = -PaneWidth;
         Backdrop.Opacity = 0;
-        Backdrop.Background = null;
+        // 不摘画刷：AcrylicBrush 摘掉再挂回来，重开瞬间要重新生成合成层，正是那一下闪的来处。
         OverlayRoot.Opacity = 1;
         Visibility = Visibility.Collapsed;
         LogBackdropState("返回主界面收尾（折叠）", opening: false, generation);

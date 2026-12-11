@@ -588,6 +588,7 @@
                                      这里只做展示，不重复提供检查 / 安装动作。 -->
                             </StackPanel>
                         </ScrollViewer>
+                        <local:LauncherDeveloperPane x:Name="DeveloperControl" Grid.Row="1" Visibility="Collapsed" />
                         <ScrollViewer x:Name="PersonalizationScrollViewer" Grid.Row="1" Visibility="Collapsed" IsTabStop="False"
                                       VerticalScrollBarVisibility="Visible" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
                                       Padding="0,0,18,0">
@@ -952,6 +953,17 @@
                                     <FontIcon x:Name="AboutIcon" Grid.Column="1" Glyph="&#xE946;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
                                     <TextBlock x:Name="AboutText" Grid.Column="2" Text="关于" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                     <FontIcon x:Name="AboutChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
+                                </Grid>
+                            </Button>
+                            <!-- 开发者栏：只有键盘秘技 ↑↑↓↓←→←→BA 解锁后才出现，默认整组 Collapsed。 -->
+                            <TextBlock x:Name="CategoryGroupDev" Style="{StaticResource CategoryGroupStyle}" Text="开发者" Visibility="Collapsed" />
+                            <Button x:Name="DeveloperButton" Tag="developer" Click="CategoryButton_Click" AutomationProperties.Name="开发者" AutomationProperties.AutomationId="SettingsDeveloperButton" Visibility="Collapsed" Style="{StaticResource CategoryButtonStyle}">
+                                <Grid ColumnSpacing="9">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="3"/><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Border x:Name="DeveloperMarker" Grid.Column="0" Width="3" Height="16" VerticalAlignment="Center" Background="{StaticResource CategoryMarkerBrush}" Opacity="0" CornerRadius="2"/>
+                                    <FontIcon x:Name="DeveloperIcon" Grid.Column="1" Glyph="&#xE9D9;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" HorizontalAlignment="Center"/>
+                                    <TextBlock x:Name="DeveloperText" Grid.Column="2" Text="开发者" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <FontIcon x:Name="DeveloperChevron" Grid.Column="3" Glyph="&#xE76C;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10" Opacity="0.45"/>
                                 </Grid>
                             </Button>
                         </StackPanel>

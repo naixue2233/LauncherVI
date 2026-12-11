@@ -204,9 +204,8 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         if (_backdropSpeedTint.Color != backdropTint)
             _backdropSpeedTint.Color = backdropTint;
         // 整窗遮罩在完整档用毛玻璃：实色 tint 会把桌面糊成一片白（「打开面板后背景没模糊了」）。
-        Brush backdropWanted = !_highContrast && _motionEffects == AppearanceMotionEffects.Full
-            ? BackdropAcrylic
-            : _backdropSpeedTint;
+        // 遮罩固定实色：亚克力层做透明度动画 / 反复挂摘会让合成层重建（见 SettingsPane 注释）。
+        Brush backdropWanted = _backdropSpeedTint;
         if (!ReferenceEquals(Backdrop.Background, backdropWanted))
             Backdrop.Background = backdropWanted;
 
@@ -309,21 +308,31 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         Storyboard.SetTargetProperty(slide, "X");
         storyboard.Children.Add(slide);
 
-        var fade = new DoubleAnimation
+        if (ScrimSnapsInsteadOfFading)
         {
-            From = Backdrop.Opacity,
-            To = opening ? 1 : 0,
-            Duration = duration,
-            EasingFunction = easing,
-        };
-        Storyboard.SetTarget(fade, Backdrop);
-        Storyboard.SetTargetProperty(fade, "Opacity");
-        storyboard.Children.Add(fade);
+            Backdrop.Opacity = opening ? 1 : 0;
+        }
+        else
+        {
+            var fade = new DoubleAnimation
+            {
+                From = opening ? 0 : 1,
+                To = opening ? 1 : 0,
+                Duration = duration,
+                EasingFunction = easing,
+            };
+            Storyboard.SetTarget(fade, Backdrop);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+            storyboard.Children.Add(fade);
+        }
 
         storyboard.Completed += (_, _) => CompleteAnimation(opening, generation);
         _activeStoryboard = storyboard;
         storyboard.Begin();
     }
+
+    /// <summary>遮罩是亚克力/未知画刷时不做 Opacity 动画，直接置位，避免合成层重采样 backdrop。</summary>
+    private bool ScrimSnapsInsteadOfFading => Backdrop.Background is not SolidColorBrush;
 
     private void CompleteAnimation(bool opening, int generation)
     {
@@ -341,7 +350,7 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         // 参数面板的 AcrylicBrush 只是被折叠，全程没有参加过 alpha 动画。
         PaneTranslation.X = PaneWidthValue;
         Backdrop.Opacity = 0;
-        Backdrop.Background = null;
+        // 不摘画刷：见 SettingsPane，亚克力摘挂会重建合成层。
         OverlayRoot.Opacity = 1;
         LogBackdropState("返回主界面收尾（折叠）", opening: false, generation);
         _isOpen = false;

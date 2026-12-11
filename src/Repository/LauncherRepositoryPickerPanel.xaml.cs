@@ -223,9 +223,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
             : LauncherPalette.SpeedTint(BackdropAcrylic);
         if (_scrimSpeedTint.Color != scrimColor)
             _scrimSpeedTint.Color = scrimColor;
-        Brush scrimWanted = !_highContrast && _motionEffects == AppearanceMotionEffects.Full
-            ? BackdropAcrylic
-            : _scrimSpeedTint;
+        // 遮罩固定实色：亚克力层做透明度动画 / 反复挂摘会让合成层重建（见 SettingsPane 注释）。
+        Brush scrimWanted = _scrimSpeedTint;
         if (!ReferenceEquals(Scrim.Background, scrimWanted))
             Scrim.Background = scrimWanted;
 
@@ -1575,16 +1574,23 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         var easing = new CubicEase { EasingMode = opening ? EasingMode.EaseOut : EasingMode.EaseIn };
         var storyboard = new Storyboard();
 
-        var scrimFade = new DoubleAnimation
+        if (Scrim.Background is not SolidColorBrush)
         {
-            From = Scrim.Opacity,
-            To = opening ? ScrimTargetOpacity : 0,
-            Duration = duration,
-            EasingFunction = easing,
-        };
-        Storyboard.SetTarget(scrimFade, Scrim);
-        Storyboard.SetTargetProperty(scrimFade, "Opacity");
-        storyboard.Children.Add(scrimFade);
+            Scrim.Opacity = opening ? ScrimTargetOpacity : 0;
+        }
+        else
+        {
+            var scrimFade = new DoubleAnimation
+            {
+                From = opening ? 0 : 1,
+                To = opening ? ScrimTargetOpacity : 0,
+                Duration = duration,
+                EasingFunction = easing,
+            };
+            Storyboard.SetTarget(scrimFade, Scrim);
+            Storyboard.SetTargetProperty(scrimFade, "Opacity");
+            storyboard.Children.Add(scrimFade);
+        }
 
         var slide = new DoubleAnimation
         {
@@ -1646,7 +1652,7 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
         _sheetStoryboard = null;
         // 收尾：实色遮罩归零并摘掉画刷（不留半透明残值），再把整层折叠。
         // 面板底板的 AcrylicBrush 只是被折叠，全程没有参加过 alpha 动画。
-        Scrim.Background = null;
+        // 不摘画刷：见 SettingsPane，亚克力摘挂会重建合成层。
         LogBackdropState("返回主界面收尾（折叠）", opening: false, generation);
         Visibility = Visibility.Collapsed;
         _closing = false;
