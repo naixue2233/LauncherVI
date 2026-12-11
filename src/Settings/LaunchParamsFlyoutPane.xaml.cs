@@ -140,7 +140,8 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
         BackdropAcrylic.FallbackColor = highContrast
             ? backdropColor
             : LauncherPalette.WithAlpha(LauncherPalette.Mix(backdropTint, elevated, 0.18), isDark ? (byte)214 : (byte)222);
-        Backdrop.Background = highContrast ? new SolidColorBrush(backdropColor) : BackdropAcrylic;
+        // 遮罩层固定实色：防止 alpha 补间时合成层重建导致闪
+        Backdrop.Background = new SolidColorBrush(backdropColor);
 
         PaneAcrylic.TintColor = elevated;
         PaneAcrylic.TintOpacity = highContrast ? 1 : isDark ? 0.88 : 0.88;
@@ -203,16 +204,15 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
             : LauncherPalette.SpeedTint(BackdropAcrylic);
         if (_backdropSpeedTint.Color != backdropTint)
             _backdropSpeedTint.Color = backdropTint;
-        // 整窗遮罩在完整档用毛玻璃：实色 tint 会把桌面糊成一片白（「打开面板后背景没模糊了」）。
-        Brush backdropWanted = !_highContrast && _motionEffects == AppearanceMotionEffects.Full
-            ? BackdropAcrylic
-            : _backdropSpeedTint;
+        // 遮罩层固定实色：防止 alpha 补间时合成层重建导致闪；面板层根据动效决定
+        Brush backdropWanted = _backdropSpeedTint;
         if (!ReferenceEquals(Backdrop.Background, backdropWanted))
             Backdrop.Background = backdropWanted;
 
         if (_highContrast)
             return;
 
+        // 面板层根据动效设置保留亚克力
         if (_motionEffects == AppearanceMotionEffects.Full)
         {
             if (!ReferenceEquals(PaneSurface.Background, PaneAcrylic))
@@ -337,11 +337,10 @@ public sealed partial class LaunchParamsFlyoutPane : UserControl
             return;
         }
 
-        // 收尾：实色遮罩归零并摘掉画刷（不留半透明残值），再把整层折叠。
+        // 收尾：实色遮罩归零。不摘画刷：AcrylicBrush 摘掉再挂回来，重开瞬间要重新生成合成层，正是那一下闪的来处。
         // 参数面板的 AcrylicBrush 只是被折叠，全程没有参加过 alpha 动画。
         PaneTranslation.X = PaneWidthValue;
         Backdrop.Opacity = 0;
-        Backdrop.Background = null;
         OverlayRoot.Opacity = 1;
         LogBackdropState("返回主界面收尾（折叠）", opening: false, generation);
         _isOpen = false;

@@ -1644,9 +1644,8 @@ public sealed partial class LauncherRepositoryPickerPanel : UserControl
 
         ApplySheetState(open: false);
         _sheetStoryboard = null;
-        // 收尾：实色遮罩归零并摘掉画刷（不留半透明残值），再把整层折叠。
+        // 收尾：实色遮罩归零。不摘画刷：AcrylicBrush 摘掉再挂回来，重开瞬间要重新生成合成层，正是那一下闪的来处。
         // 面板底板的 AcrylicBrush 只是被折叠，全程没有参加过 alpha 动画。
-        Scrim.Background = null;
         LogBackdropState("返回主界面收尾（折叠）", opening: false, generation);
         Visibility = Visibility.Collapsed;
         _closing = false;

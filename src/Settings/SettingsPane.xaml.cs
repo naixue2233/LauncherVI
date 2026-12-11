@@ -288,11 +288,12 @@ public sealed partial class SettingsPane : UserControl
     private void ApplyMotionEffects(AppearanceMotionEffects effects, bool highContrast)
     {
         bool full = effects == AppearanceMotionEffects.Full || highContrast;
-        // 整窗遮罩也要毛玻璃：它压在云母/亚克力上面，做成实色 tint 就会把桌面糊成一片白，
-        // 用户看到的就是「打开面板后背景没有模糊了」。只有极速档 / 高对比度才退成实色。
-        ApplyPaneTint(Backdrop, BackdropAcrylic, _backdropSpeedTint, full, opaque: highContrast);
-        ApplyPaneTint(DetailPane, DetailPaneAcrylic, _detailSpeedTint, full, opaque: true);
-        ApplyPaneTint(NavigationSurface, PaneAcrylic, _navigationSpeedTint, full, opaque: true);
+        // 遮罩层固定实色：它是覆盖整窗的最大一层，还要做透明度动画；挂亚克力时
+        // 合成层会随动画/摘挂重建，导致主界面闪一下或留下没刷新的方块。
+        // 面板两层（左侧抽屉 / 二级页底板）始终保留亚克力，不管动效设置。
+        ApplyPaneTint(Backdrop, BackdropAcrylic, _backdropSpeedTint, full: false, opaque: highContrast);
+        ApplyPaneTint(DetailPane, DetailPaneAcrylic, _detailSpeedTint, full: true, opaque: true);
+        ApplyPaneTint(NavigationSurface, PaneAcrylic, _navigationSpeedTint, full: true, opaque: true);
     }
 
     private static void ApplyPaneTint(Grid surface, AcrylicBrush acrylic, SolidColorBrush tint, bool full, bool opaque)
@@ -2327,7 +2328,8 @@ public sealed partial class SettingsPane : UserControl
         AddSpline(DrawerTranslation, nameof(TranslateTransform.X), DrawerTranslation.X, opening ? 0 : closedDrawerOffset, durationMs);
         // 遮罩收尾和抽屉退场用同一个时长：遮罩先归零、抽屉还压在主界面上那段，
         // 合成基线一直在动，DWM 会多采一次；两端对齐就只剩一个退场动作。
-        AddSpline(Backdrop, nameof(UIElement.Opacity), Backdrop.Opacity, opening ? 1 : 0, opening ? 190 : durationMs);
+        // 不从 Backdrop.Opacity 取起始值：Storyboard.Stop() 会把动画属性回退到基础值，读到的可能是 0。
+        AddSpline(Backdrop, nameof(UIElement.Opacity), opening ? 0 : 1, opening ? 1 : 0, opening ? 190 : durationMs);
         storyboard.Completed += (_, _) => CompleteAnimation(opening, generation);
         _activeStoryboard = storyboard;
         storyboard.Begin();
@@ -2377,14 +2379,13 @@ public sealed partial class SettingsPane : UserControl
             });
             return;
         }
-        // 收尾：先让实色遮罩归零并摘掉画刷（不留半透明残值），再整层折叠。
+        // 收尾：实色遮罩归零。不摘画刷：AcrylicBrush 摘掉再挂回来，重开瞬间要重新生成合成层，正是那一下闪的来处。
         // 毛玻璃的两层（左侧抽屉 / 二级页底板）在这里只是被折叠，全程没有参与过 alpha 动画。
         PaneTranslation.X = 0;
         PageTranslation.X = 0;
         DetailPane.Visibility = Visibility.Collapsed;
         DrawerTranslation.X = -PaneWidth;
         Backdrop.Opacity = 0;
-        Backdrop.Background = null;
         OverlayRoot.Opacity = 1;
         Visibility = Visibility.Collapsed;
         LogBackdropState("返回主界面收尾（折叠）", opening: false, generation);
