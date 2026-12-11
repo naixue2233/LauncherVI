@@ -206,9 +206,11 @@ internal static class LauncherExe
     /// looks like "the game just does not start".
     /// </summary>
     internal static Process StartTracked(string fileName, IEnumerable<string> arguments, string workdir,
-        IReadOnlyDictionary<string, string>? environment, Action<string> sink, bool showConsole = false)
+        IReadOnlyDictionary<string, string>? environment, Action<string> sink, bool showConsole = false,
+        System.Text.Encoding? outputEncoding = null)
     {
-        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: true);
+        var info = LauncherProcess.StartInfo(fileName, arguments, workdir, environment, redirect: true,
+            encoding: outputEncoding);
         var process = new Process { StartInfo = info, EnableRaisingEvents = true };
 
         // 日志模式：输出照旧重定向（进度解析靠它），同时每行再转发一份到镜像控制台窗口，

@@ -163,7 +163,8 @@ internal static class LauncherLocalRepository
                 .Replace("%~dp0", scriptDirectory.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)
                 .Replace("%~1", gameExe, StringComparison.OrdinalIgnoreCase)
                 .Replace("%%~dpI", gameDirectory, StringComparison.OrdinalIgnoreCase)
-                .Replace("%%~dp1", gameDirectory, StringComparison.OrdinalIgnoreCase);
+                .Replace("%%~dp1", gameDirectory, StringComparison.OrdinalIgnoreCase)
+                .Replace("%*", string.Empty, StringComparison.Ordinal);
             return Regex.Replace(expanded, "%([A-Za-z_][A-Za-z0-9_]*)%", match =>
                 variables.TryGetValue(match.Groups[1].Value, out string? replacement) ? replacement : match.Value);
         }
@@ -236,8 +237,14 @@ internal static class LauncherLocalRepository
                 if (tokens.Count > 0 && tokens[0].Length == 0)
                     tokens.RemoveAt(0);
             }
-            if (tokens.Count == 0 || !tokens[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            if (tokens.Count == 0)
                 continue;
+            if (!tokens[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                if (ResolvePathExecutable(tokens[0]) is not { } interpreter)
+                    continue;
+                tokens[0] = interpreter;
+            }
             string candidate = tokens[0];
             if (!Path.IsPathFullyQualified(candidate))
                 candidate = Path.Combine(scriptDirectory, candidate);
@@ -264,6 +271,21 @@ internal static class LauncherLocalRepository
             variables["DARNER_GAME_DIR"] = gameDirectory;
         environment = NormalizeEnvironment(variables);
         return true;
+    }
+
+    // 批处理常用 powershell/pwsh/cmd 当解释器（"powershell -File bin\launch.ps1"），按 PATH 找出真正的 exe。
+    private static string? ResolvePathExecutable(string name)
+    {
+        if (name.Length == 0 || name.Contains('\\') || name.Contains('/') || name.Contains('.'))
+            return null;
+        foreach (string directory in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+                     .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string candidate = Path.Combine(directory.Trim('"'), name + ".exe");
+            if (File.Exists(candidate))
+                return candidate;
+        }
+        return null;
     }
 
     private static int IndexOfUnquoted(string text, char target)

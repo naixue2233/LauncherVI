@@ -69,20 +69,16 @@ public sealed partial class MainWindow
         };
         AutomationProperties.SetAutomationId(gamePath, "CustomRepositoryGamePath");
         var gameHint = LauncherDialog.Text(_text.Get("customRepositoryGamePathHint"), theme);
+        var gameDirLink = new HyperlinkButton
+        {
+            Content = _text.Get("customRepositoryGamePathOpen"),
+            Padding = new Thickness(0),
+        };
+        AutomationProperties.SetAutomationId(gameDirLink, "CustomRepositoryOpenGameDirectory");
         var file = new TextBox { Header = _text.Get("customRepositoryExecutable"), Text = path, IsReadOnly = true };
         AutomationProperties.SetAutomationId(file, "CustomRepositoryExecutable");
         var browse = new Button { Content = _text.Get("customRepositoryChoose") };
         AutomationProperties.SetAutomationId(browse, "CustomRepositoryBrowse");
-        var chooseDirectory = new Button { Content = _text.Get("customRepositoryChooseDirectory") };
-        AutomationProperties.SetAutomationId(chooseDirectory, "CustomRepositoryChooseDirectory");
-        var candidates = new ComboBox
-        {
-            Header = _text.Get("customRepositoryExecutable"),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Visibility = Visibility.Collapsed,
-        };
-        AutomationProperties.SetAutomationId(candidates, "CustomRepositoryDirectoryExecutables");
-        var pickers = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { browse, chooseDirectory } };
         var argumentEditor = RepositoryOptionDialog.CreateLocalArgumentsEditor(_text, theme,
             ui.CustomRepositoryArguments, out var arguments,
             ui.CustomRepositoryPassLaunchParams, out var passLaunchParams);
@@ -135,7 +131,7 @@ public sealed partial class MainWindow
         var localControls = new StackPanel
         {
             Spacing = 8,
-            Children = { gamePath, gameHint, file, pickers, candidates, argumentEditor, environmentBox },
+            Children = { gamePath, gameHint, gameDirLink, file, browse, argumentEditor, environmentBox },
         };
         var info = LauncherDialog.Text(string.Empty, theme);
         var content = new StackPanel { Spacing = 12, Children = { modes, info, address, localControls, status } };
@@ -172,8 +168,7 @@ public sealed partial class MainWindow
         void SetBusy(bool value)
         {
             busy = value;
-            modes.IsEnabled = address.IsEnabled = browse.IsEnabled = chooseDirectory.IsEnabled = !value;
-            candidates.IsEnabled = !value;
+            modes.IsEnabled = address.IsEnabled = browse.IsEnabled = !value;
             detect.IsEnabled = !value && IsCustomExecutable(path);
             detectScript.IsEnabled = !value;
             dialog.IsSecondaryButtonEnabled = !value;
@@ -189,16 +184,6 @@ public sealed partial class MainWindow
             status.IsOpen = false;
             Refresh();
         };
-        string[] executables = [];
-        candidates.SelectionChanged += (_, _) =>
-        {
-            if (candidates.SelectedIndex < 0 || candidates.SelectedIndex >= executables.Length)
-                return;
-            path = file.Text = executables[candidates.SelectedIndex];
-            status.IsOpen = false;
-            Refresh();
-        };
-
         detectScript.Click += async (_, _) =>
         {
             if (busy)
@@ -225,7 +210,7 @@ public sealed partial class MainWindow
             Refresh();
         };
 
-        async Task PickLocalAsync(bool directory)
+        async Task PickLocalAsync()
         {
             if (busy)
                 return;
@@ -234,41 +219,21 @@ public sealed partial class MainWindow
             try
             {
                 var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-                if (directory)
+                var picker = new FileOpenPicker { FileTypeFilter = { ".exe" } };
+                WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+                if (await picker.PickSingleFileAsync() is not { } selected)
+                    return;
+                if (LauncherExe.IsXboxTitle(selected.Path))
                 {
-                    var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder, FileTypeFilter = { "*" } };
-                    WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-                    if (await picker.PickSingleFolderAsync() is not { } folder)
-                        return;
-                    executables = await Task.Run(() => Directory.EnumerateFiles(folder.Path, "*.exe")
-                        .Where(item => IsCustomExecutable(item) && !LauncherExe.IsXboxTitle(item))
-                        .OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToArray());
-                    candidates.ItemsSource = executables.Select(item => Path.GetFileName(item)).ToArray();
-                    candidates.SelectedIndex = -1;
-                    path = file.Text = string.Empty;
-                    candidates.Visibility = executables.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-                    if (executables.Length == 0)
-                        ShowStatus("customRepositoryDirectoryEmpty");
+                    ShowStatus("launchXboxTitleAsPort");
+                    return;
                 }
-                else
+                if (!IsCustomExecutable(selected.Path))
                 {
-                    var picker = new FileOpenPicker { FileTypeFilter = { ".exe" } };
-                    WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-                    if (await picker.PickSingleFileAsync() is not { } selected)
-                        return;
-                    if (LauncherExe.IsXboxTitle(selected.Path))
-                    {
-                        ShowStatus("launchXboxTitleAsPort");
-                        return;
-                    }
-                    if (!IsCustomExecutable(selected.Path))
-                    {
-                        ShowStatus("customRepositoryMissing");
-                        return;
-                    }
-                    candidates.Visibility = Visibility.Collapsed;
-                    path = file.Text = selected.Path;
+                    ShowStatus("customRepositoryMissing");
+                    return;
                 }
+                path = file.Text = selected.Path;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException
                                                  or System.Runtime.InteropServices.COMException)
@@ -280,8 +245,12 @@ public sealed partial class MainWindow
                 SetBusy(false);
             }
         }
-        browse.Click += async (_, _) => await PickLocalAsync(directory: false);
-        chooseDirectory.Click += async (_, _) => await PickLocalAsync(directory: true);
+        browse.Click += async (_, _) => await PickLocalAsync();
+        gameDirLink.Click += (_, _) =>
+        {
+            dialog.Hide();
+            OpenSettingsCategory(PreferencesPane.SelectGameDirectoryCategory);
+        };
         dialog.Closing += (_, args) => args.Cancel = busy;
         dialog.PrimaryButtonClick += async (_, args) =>
         {
@@ -429,8 +398,27 @@ public sealed partial class MainWindow
             Process? process;
             if (output is null)
             {
-                process = Process.Start(LauncherLocalRepository.StartInfo(path, ui.CustomRepositoryArguments,
-                    settings.GameDir, gameExe, ui.CustomRepositoryEnvironment, passThrough));
+                // 脚本/解释器仓库（powershell -File launch.ps1 之类）缺配置时会秒退，端口日志一条都不会留；
+                // 把子进程的 stdout/stderr 收下来，两秒内退出就把它当成原因直接念出来。
+                EnsureScriptPackageGameDir(localPlan);
+                var tail = new Queue<string>();
+                process = LauncherExe.StartTracked(localPlan.Exe, localPlan.Args, localPlan.Workdir, localPlan.Env,
+                    line =>
+                    {
+                        LauncherLog.Write("repo", line);
+                        if (tail.Count == 12)
+                            tail.Dequeue();
+                        tail.Enqueue(line);
+                    }, settings.Ui.LogMode, IsConsoleHost(localPlan.Exe) ? ConsoleOutputEncoding() : null);
+                if (process is not null && await ExitCodeSoonAsync(process, TimeSpan.FromSeconds(2)) is { } early && early != 0)
+                {
+                    string detail = $"{localPlan.Exe}\n0x{early:X8}";
+                    if (tail.Count > 0)
+                        detail += "\n\n" + string.Join("\n", tail);
+                    process.Dispose();
+                    await ShowErrorDialogAsync(_text.Get("launchExitTitle"), detail);
+                    return;
+                }
             }
             else
             {
@@ -462,6 +450,88 @@ public sealed partial class MainWindow
             _launchInFlight = false;
             _launchFlowStartedAt = null;
             UpdateForceStopButton();
+        }
+    }
+
+    // powershell/cmd 按控制台代码页（中文机器 936）写错误，按 UTF-8 解会变乱码；其他端口（Rust 系）是 UTF-8，保持默认。
+    private static bool IsConsoleHost(string path) =>
+        Path.GetFileNameWithoutExtension(path) is var name &&
+        (name.Equals("powershell", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("pwsh", StringComparison.OrdinalIgnoreCase) ||
+         name.Equals("cmd", StringComparison.OrdinalIgnoreCase));
+
+    private static System.Text.Encoding? ConsoleOutputEncoding()
+    {
+        try
+        {
+            int codePage = GetOEMCP();
+            if (codePage is <= 0 or 65001)
+                return null;
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            return System.Text.Encoding.GetEncoding(codePage);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException
+            or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern int GetOEMCP();
+
+    /// <summary>
+    /// larp 包里的 bin/launch.ps1 只认包目录的 game-dir.txt（configure.cmd 生成）。
+    /// 启动器本来就知道游戏目录，缺这个文件就替用户写一份，省得脚本直接 throw。
+    /// </summary>
+    private static void EnsureScriptPackageGameDir(LaunchPlan plan)
+    {
+        string? script = plan.Args.FirstOrDefault(arg =>
+            arg.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase)
+            || arg.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase)
+            || arg.EndsWith(".bat", StringComparison.OrdinalIgnoreCase));
+        if (script is null || !Path.IsPathFullyQualified(script))
+            return;
+        string? bin = Path.GetDirectoryName(script);
+        if (bin is null || !string.Equals(Path.GetFileName(bin), "bin", StringComparison.OrdinalIgnoreCase))
+            return;
+        string? package = Path.GetDirectoryName(bin);
+        if (package is null || !LauncherLarpLaunch.IsPackage(Path.Combine(bin, "larp.exe")))
+            return;
+        string target = Path.Combine(package, "game-dir.txt");
+        string gameDir = LauncherRuntime.Settings.GameDir;
+        if (gameDir.Length == 0 || !Directory.Exists(gameDir) || !File.Exists(Path.Combine(gameDir, "game_scarlett_master.exe")))
+            return;
+        if (File.Exists(target))
+        {
+            // 文件在但指向的目录没有游戏（比如换过游戏目录），按当前配置纠正，否则脚本会一直找不到游戏。
+            string current = File.ReadLines(target).FirstOrDefault()?.Trim() ?? string.Empty;
+            if (current.Length > 0 && File.Exists(Path.Combine(current, "game_scarlett_master.exe")))
+                return;
+        }
+        try
+        {
+            File.WriteAllText(target, gameDir + Environment.NewLine, new System.Text.UTF8Encoding(false));
+            LauncherLog.Write("repo", $"已补写 game-dir.txt：{target} → {gameDir}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LauncherLog.Write("repo", $"补写 game-dir.txt 失败：{ex.Message}");
+        }
+    }
+
+    // 两秒内退出就返回退出码，还在跑返回 null。
+    private static async Task<int?> ExitCodeSoonAsync(Process process, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        try
+        {
+            await process.WaitForExitAsync(cts.Token);
+            return process.ExitCode;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
         }
     }
 }

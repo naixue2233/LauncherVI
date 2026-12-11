@@ -31,7 +31,8 @@ internal static class LauncherProcess
     /// 这里只给「不想重定向、也不想解析输出」的那条路径用。
     /// </param>
     internal static ProcessStartInfo StartInfo(string fileName, IEnumerable<string> arguments, string? workdir = null,
-        IReadOnlyDictionary<string, string>? environment = null, bool redirect = true, bool nativeConsole = false)
+        IReadOnlyDictionary<string, string>? environment = null, bool redirect = true, bool nativeConsole = false,
+        Encoding? encoding = null)
     {
         var info = new ProcessStartInfo(fileName)
         {
@@ -46,8 +47,8 @@ internal static class LauncherProcess
         };
         if (redirect)
         {
-            info.StandardOutputEncoding = Encoding.UTF8;
-            info.StandardErrorEncoding = Encoding.UTF8;
+            info.StandardOutputEncoding = encoding ?? Encoding.UTF8;
+            info.StandardErrorEncoding = encoding ?? Encoding.UTF8;
         }
         if (!string.IsNullOrWhiteSpace(workdir))
             info.WorkingDirectory = workdir;
