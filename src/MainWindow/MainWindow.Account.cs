@@ -197,7 +197,7 @@ public sealed partial class MainWindow
         bool changed = NicknameText.Text != nextName || badgesChanged;
         NicknameText.Text = nextName;
         if (nickname is not null && changed && NicknameText.IsLoaded && !_reduceMotion)
-            AnimateEntrance(GreetingIdentity, TimeSpan.Zero);
+            AnimateEntrance(GreetingIdentity, TimeSpan.Zero, fadeFrom: 1);
 
         string? statusTextOverride = null;
         if (_account is null && _rememberedAccount is { } remembered && _accountStatus == "accountNeedsSignIn")

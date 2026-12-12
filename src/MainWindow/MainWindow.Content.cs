@@ -106,8 +106,12 @@ public sealed partial class MainWindow
         {
             bool animate = !_reduceMotion && GreetingText.IsLoaded && GreetingText.Text.Length != 0;
             GreetingText.Text = greeting;
+            // 只位移、不淡入：这个元素在时段切换/登录重播时会被反复重放，
+            // 窗口被遮挡时动画时钟会停，淡入就冻在半透明值上再也回不来。
+            // GreetingPanel / ControlPanel / TitleBarContent 早就是 fadeFrom: 1，
+            // 这里和 GreetingIdentity 是当时漏掉的两处。
             if (animate)
-                AnimateEntrance(GreetingText, TimeSpan.Zero);
+                AnimateEntrance(GreetingText, TimeSpan.Zero, fadeFrom: 1);
         }
     }
 
