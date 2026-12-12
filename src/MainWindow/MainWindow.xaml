@@ -91,7 +91,14 @@
                                   ContentTemplate="{TemplateBinding ContentTemplate}">
                     <VisualStateManager.VisualStateGroups>
                         <VisualStateGroup x:Name="CommonStates">
-                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="Normal">
+                                <Storyboard>
+                                    <!-- Disabled 把 ContentPresenter 压到 0.45。Normal 原本是空状态，
+                                         不在这里显式写回 1，控件重新可用时就可能停在半透明上，
+                                         屏幕上看到的就是一块发暗的区域。 -->
+                                    <DoubleAnimation Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Opacity" To="1" Duration="0" />
+                                </Storyboard>
+                            </VisualState>
                             <VisualState x:Name="PointerOver">
                                 <Storyboard>
                                     <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
@@ -137,7 +144,12 @@
                                   ContentTemplate="{TemplateBinding ContentTemplate}">
                     <VisualStateManager.VisualStateGroups>
                         <VisualStateGroup x:Name="CommonStates">
-                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="Normal">
+                                <Storyboard>
+                                    <!-- 同上：Disabled 写的是 0.52，Normal 必须把不透明度写回 1。 -->
+                                    <DoubleAnimation Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Opacity" To="1" Duration="0" />
+                                </Storyboard>
+                            </VisualState>
                             <VisualState x:Name="PointerOver">
                                 <Storyboard>
                                     <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
