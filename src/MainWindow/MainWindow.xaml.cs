@@ -525,9 +525,13 @@ public sealed partial class MainWindow : Window
     private void UpdateLayoutWidth(double width)
     {
         double uiScale = _appearance.UiScale is int scalePercent && scalePercent > 0 ? scalePercent / 100d : 1d;
-        double railGutter = _appearance.EnableSettingsRail ? 80 / uiScale : 0;
-        bool compact = width - railGutter < 640;
-        double leftGutter = compact ? 18 : 31;
+        // The rail is outside the Viewbox. Reserve its width exactly once in scaled coordinates.
+        ModernRailCompact = _appearance.ModernHome && (width - 120 / uiScale < 700 || width * uiScale < 760);
+        SettingsRail.Width = SettingsRailWidth;
+        UpdateModernRailLayout();
+        double railGutter = SettingsRailWidth / uiScale;
+        bool compact = width - railGutter < (_appearance.ModernHome ? 592 : 640);
+        double leftGutter = compact ? 18 : _appearance.ModernHome ? 22 : 31;
         BottomDock.Margin = compact
             ? new Thickness(leftGutter + railGutter, 0, 14, 14)
             : new Thickness(leftGutter + railGutter, 0, 22, 22);
@@ -549,6 +553,7 @@ public sealed partial class MainWindow : Window
             ControlPanel.Width = compact ? double.NaN : ControlPanel.MaxWidth;
             ControlPanel.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
         }
+        SyncWidgetDockHeight();
         SyncRepositoryPickerAnchor();
         QueueSyncOverlayGeometry();
     }
@@ -1046,7 +1051,7 @@ public sealed partial class MainWindow : Window
                     return OnlineStatusButton;
                 if (IsAiAssistantReachable)
                     return AiAssistantButton;
-                return _appearance.EnableSettingsRail ? LaunchButton : SettingsButton;
+                return _appearance.ShowSettingsRail ? LaunchButton : SettingsButton;
             }
             return null;
         }

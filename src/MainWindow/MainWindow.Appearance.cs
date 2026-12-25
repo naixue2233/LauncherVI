@@ -146,7 +146,12 @@ public sealed partial class MainWindow
         _activeThemePack = _installedThemePacks.FirstOrDefault(theme => theme.Id == _appearance.ActiveThemePackId);
         var accountStyle = _account?.DanmakuStyle;
         string? themeAccent = _appearance.UseThemeColorOverride ? _activeThemePack?.DanmakuAccent : null;
-        _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle, themeAccent, _appearance.LauncherAccentId);
+        // Only change the unconfigured default. Keep explicit, theme and account accents intact.
+        string? accentId = _appearance.LauncherAccentId;
+        if (_appearance.ModernHome && accentId is null && !LauncherPalette.TryParseColor(themeAccent, out _) &&
+            !LauncherPalette.TryParseColor(accountStyle?.DisplayAccent, out _))
+            accentId = "tianyi-blue";
+        _palette = LauncherPalette.Create(_systemColors, dark, _highContrast, accountStyle, themeAccent, accentId);
         ApplySystemAccentResources();
         ThemePlayback.SetPalette(_palette, _highContrast, themeAccent);
         ThemePlayback.SetLoadingScale(_appearance.LoadingStatusBarScalePercent);
@@ -221,6 +226,7 @@ public sealed partial class MainWindow
         Root.Background = new SolidColorBrush(translucent ? Colors.Transparent : _palette.Background);
         TitleBar.Background = new SolidColorBrush(translucent ? LauncherPalette.WithAlpha(_palette.Title, _palette.IsDark ? (byte)112 : (byte)138) : _palette.Title);
         SetCaptionColors();
+        ApplyHomeLayout(rounded);
         ApplyStageAppearance();
         if (_appearance.ScaleMode == AppearanceScaleMode.Adaptive)
             _appearance = _appearance with { UiScale = _appearance.EffectiveScalePercent(ContentViewport.ActualWidth, ContentViewport.ActualHeight) };
@@ -237,6 +243,7 @@ public sealed partial class MainWindow
         // Every repaint is also the moment a theme plugin should hear about, so a handler that
         // only wants the fresh palette does not have to poll.
         _pluginHost?.RaiseThemeChanged();
+        _widgetsSurface?.SetModernHome(_appearance.ModernHome);
         _widgetsSurface?.RefreshContent(forceRebuild: true);
     }
 
@@ -393,9 +400,6 @@ public sealed partial class MainWindow
         // Fluent Icons 字体不一定存在，退回纯 MDL2，才不会出现方框或错位字形。
         ApplyWindowStyleIconFont(rounded);
         GreetingAvatarButton.Template = (ControlTemplate)Root.Resources[rounded ? "SolidSurfaceButtonTemplate" : "UnframedButtonTemplate"];
-        // FocusFrost owns the original 8 DIP padding. Offset it and the transparent 1 DIP border
-        // together in the square style so the avatar lines up with the greeting.
-        GreetingAvatarButton.Margin = rounded ? default : new Thickness(-9, 0, 0, 0);
         // 圆角同理：Win10 档整窗直角，Win11 档回到设计稿的圆角。资源级 + 代码级 + 元素级一起改，
         // 原值登记在 MainWindow.CornerRadii.cs，切回 Win11 能逐元素还原。
         ApplyCornerRadii(rounded);
@@ -538,8 +542,9 @@ public sealed partial class MainWindow
         // 极速档的材质生效值是纯色，背景也要跟着变成纯色：不铺渐变底图。
         // 完整档保留原来的渐变熏陶底图（就是那层随主题色走的背景）。
         bool speedEffects = _appearance.MotionEffects == AppearanceMotionEffects.Speed;
-        bool showArtwork = !speedEffects && !_highContrast && !showImage && !hasColor &&
-            _appearance.EffectiveMaterial == AppearanceMaterial.Solid;
+        bool defaultBackground = !speedEffects && !_highContrast && !showImage && !hasColor;
+        bool showArtwork = defaultBackground && !_appearance.ModernHome && _appearance.EffectiveMaterial == AppearanceMaterial.Solid;
+        UpdateModernBackdrop(defaultBackground && _appearance.ModernHome);
         BrandArtwork.Visibility = showArtwork ? Visibility.Visible : Visibility.Collapsed;
         if (speedEffects)
             Stage.Background = new SolidColorBrush(_palette.Background);

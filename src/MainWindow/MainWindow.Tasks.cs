@@ -10,7 +10,7 @@ public sealed partial class MainWindow
     private void ConsoleButton_Click(object sender, RoutedEventArgs args) => OpenConsolePane();
 
     private bool _showAiQuickButton;
-    private Button AiEntry => _appearance.EnableSettingsRail ? AiAssistantButton : AiTitleButton;
+    private Button AiEntry => _appearance.ShowSettingsRail ? AiAssistantButton : AiTitleButton;
 
     private void ApplyAiQuickButtonVisibility(bool visible)
     {
@@ -20,15 +20,15 @@ public sealed partial class MainWindow
 
     private void UpdateAiEntryLayout()
     {
-        bool rail = _appearance.EnableSettingsRail;
+        bool rail = _appearance.ShowSettingsRail;
         bool dock = rail && _showAiQuickButton;
         AiAssistantButton.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
         AiTitleButton.Visibility = !rail && _showAiQuickButton ? Visibility.Visible : Visibility.Collapsed;
         UpdateAiEntrySweep();
         bool gear = !rail || dock;
         SettingsButton.Visibility = gear ? Visibility.Visible : Visibility.Collapsed;
-        ControlPanel.ColumnDefinitions[0].Width = new GridLength(dock ? 100 : gear ? 60 : 0);
-        ControlPanel.MaxWidth = dock ? 486 : 384;
+        ControlPanel.ColumnDefinitions[0].Width = new GridLength(dock ? (_appearance.ModernHome ? 90 : 100) : gear ? 60 : 0);
+        ControlPanel.MaxWidth = _appearance.ModernHome ? (dock ? 336 : 264) : (dock ? 486 : 384);
         ControlPanel.Width = _compactLayout ? double.NaN : ControlPanel.MaxWidth;
         Grid.SetColumn(RepositoryPicker, gear ? 1 : 0);
         Grid.SetColumnSpan(RepositoryPicker, gear ? 2 : 3);

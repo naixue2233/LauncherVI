@@ -63,7 +63,11 @@ public sealed partial class MainWindow
         PluginOverlayHost.SizeChanged += (_, _) => SyncOverlayGeometry();
         PluginOverlayHost.Loaded += (_, _) => SyncOverlayGeometry();
         RepositoryPicker.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
-        BottomDock.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
+        BottomDock.SizeChanged += (_, _) =>
+        {
+            SyncWidgetDockHeight();
+            QueueSyncOverlayGeometry();
+        };
         GreetingPanel.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
         ControlPanel.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
         ScaledContent.SizeChanged += (_, _) => QueueSyncOverlayGeometry();
@@ -235,10 +239,11 @@ public sealed partial class MainWindow
     {
         var settings = LauncherWidgetSettingsStore.Load();
         if (settings.LockLayout) return;
+        var positions = settings.PositionsFor(_appearance.ModernHome);
         if (position is null)
-            settings.Positions.Remove(DanmakuPositionKey);
+            positions.Remove(DanmakuPositionKey);
         else
-            settings.Positions[DanmakuPositionKey] = position;
+            positions[DanmakuPositionKey] = position;
         if (LauncherWidgetSettingsStore.Save(settings))
             _widgetsSurface?.SyncWidgetSettings(settings);
         RefreshDanmakuLayout();
@@ -248,7 +253,7 @@ public sealed partial class MainWindow
     {
         var settings = LauncherWidgetSettingsStore.Load();
         _danmakuLayoutLocked = settings.LockLayout;
-        _danmakuPosition = settings.Positions.TryGetValue(DanmakuPositionKey, out var position) && position.Custom
+        _danmakuPosition = settings.PositionsFor(_appearance.ModernHome).TryGetValue(DanmakuPositionKey, out var position) && position.Custom
             ? new Windows.Foundation.Point(position.XRatio, position.YRatio) : null;
         SyncOverlayGeometry();
     }
@@ -318,11 +323,13 @@ public sealed partial class MainWindow
             foreach (var card in _widgetsSurface.Cards)
             {
                 if (card.Visibility != Visibility.Visible || card.ActualHeight <= 0) continue;
-                double px = Canvas.GetLeft(card), py = Canvas.GetTop(card);
+                // Modern cards share a scrolling canvas above the dock. Their saved coordinates
+                // stay relative to the canvas, while the editor is anchored to the viewport.
+                double px = Canvas.GetLeft(card), py = Canvas.GetTop(card) - _widgetsSurface.ScrollOffset;
                 if (!double.IsFinite(px) || !double.IsFinite(py)) continue;
                 var bounds = stage.TransformBounds(new Rect(px + PluginSurfaceHost.Margin.Left, py,
                     card.ActualWidth, card.ActualHeight));
-                if (bounds.Right <= editorLeft || bounds.Left >= editorLeft + width) continue;
+                if (bounds.Bottom <= start.Y || bounds.Right <= editorLeft || bounds.Left >= editorLeft + width) continue;
                 if (bounds.Top < bottom && bounds.Bottom + 8 <= bottom - 44)
                     top = Math.Max(top, bounds.Bottom + 8);
             }

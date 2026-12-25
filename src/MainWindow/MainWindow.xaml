@@ -237,7 +237,15 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <StackPanel x:Name="TitleBrand" Orientation="Horizontal" Spacing="11">
-                        <TextBlock Foreground="{StaticResource TextBrush}" FontSize="22" FontWeight="SemiBold" AutomationProperties.Name="Launcher VI"><Run Text="Launcher " /><Run Text="VI" Foreground="{StaticResource GreetingAccentBrush}" /></TextBlock>
+                        <Grid x:Name="ModernBrandMark" Width="22" Height="24" VerticalAlignment="Center"
+                              IsHitTestVisible="False" Visibility="Collapsed" AutomationProperties.AccessibilityView="Raw">
+                            <Path Data="M 11,2 L 20,7 11,12 2,7 Z M 2,7 V 17 L 11,22 20,17 V 7 M 11,12 V 22"
+                                  Stroke="{StaticResource GreetingAccentBrush}" StrokeThickness="1.7" StrokeLineJoin="Round" />
+                            <Path Data="M 2,7 L 11,12 V 22 L 2,17 Z" Fill="{StaticResource GreetingAccentBrush}" Opacity="0.28" />
+                            <Path Data="M 11,12 L 20,7 V 17 L 11,22 Z" Fill="{StaticResource GreetingAccentBrush}" Opacity="0.12" />
+                        </Grid>
+                        <TextBlock x:Name="BrandTitle" Foreground="{StaticResource TextBrush}" FontSize="22" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" AutomationProperties.Name="Launcher VI"><Run Text="Launcher " /><Run x:Name="BrandSuffix" Text="VI" Foreground="{StaticResource GreetingAccentBrush}" /></TextBlock>
                         <Border x:Name="VersionBadge" VerticalAlignment="Center" Padding="6,3" CornerRadius="4" Background="{StaticResource BadgeBrush}">
                             <TextBlock x:Name="VersionBadgeText" Text="v0.1.1.0" Foreground="{StaticResource BadgeLabelBrush}" FontSize="10" FontWeight="SemiBold" />
                         </Border>
@@ -281,6 +289,10 @@
         </Border>
 
         <Grid x:Name="ContentViewport" Grid.Row="1">
+          <!-- Only the uncustomized home background uses these palette tints. -->
+          <Grid x:Name="ModernBackdrop" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+              <Border x:Name="ModernBackdropGlow" />
+          </Grid>
           <!-- 官网配置的背景图放在缩放 Viewbox 之外，UniformToFill 才按真实像素裁切；
                放进 Viewbox 后非等比 Stretch="Fill" 会把图片比例压扁。 -->
           <Grid x:Name="BackdropLayer" Visibility="Collapsed" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
@@ -361,7 +373,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <Button x:Name="GreetingAvatarButton" MinWidth="0" MinHeight="58" MaxWidth="360"
-                                Padding="8,6,14,6" Background="{StaticResource SurfaceBrush}"
+                                Padding="0" Background="{StaticResource SurfaceBrush}"
                                 BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="32"
                                 Template="{StaticResource SolidSurfaceButtonTemplate}"
                                 HorizontalAlignment="Left" VerticalAlignment="Center"
@@ -369,18 +381,26 @@
                                 FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                                 AutomationProperties.AutomationId="GreetingAvatarButton">
                             <Button.RenderTransform><ScaleTransform /></Button.RenderTransform>
-                            <Grid ColumnSpacing="10">
+                            <Grid x:Name="GreetingAvatarContent" Margin="8,6,14,6" ColumnSpacing="10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <PersonPicture x:Name="GreetingAvatar" Width="44" Height="44" IsTabStop="False" IsHitTestVisible="False"
                                                AutomationProperties.AccessibilityView="Raw" />
-                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" MinWidth="0" MaxWidth="270">
+                                <Grid x:Name="GreetingSummary" Grid.Column="1" RowSpacing="2" VerticalAlignment="Center" MaxWidth="270">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
                                     <TextBlock x:Name="GreetingUidText" Foreground="{StaticResource GreetingAccentBrush}" FontSize="14"
                                                FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1"
                                                AutomationProperties.AutomationId="GreetingUidText" />
-                                    <Grid x:Name="GreetingPresenceRow" ColumnSpacing="6">
+                                    <Grid x:Name="GreetingPresenceRow" Grid.Row="1" ColumnSpacing="6" VerticalAlignment="Center">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" />
                                         </Grid.ColumnDefinitions>
@@ -390,7 +410,7 @@
                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"
                                                    AutomationProperties.AutomationId="GreetingPresenceText" />
                                     </Grid>
-                                </StackPanel>
+                                </Grid>
                             </Grid>
                             <Button.Flyout>
                                 <MenuFlyout x:Name="GreetingAvatarMenu" Placement="TopEdgeAlignedLeft" Opening="GreetingAvatarMenu_Opening">
@@ -691,7 +711,7 @@
                                 FocusVisualPrimaryBrush="{StaticResource FocusBrush}" FocusVisualSecondaryBrush="{StaticResource FocusHaloBrush}"
                                 AutomationProperties.AutomationId="SettingsRailButton"
                                 Click="SettingsRailButton_Click">
-                            <StackPanel Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel x:Name="SettingsRailButtonContent" Spacing="2" HorizontalAlignment="Center" VerticalAlignment="Center">
                                 <FontIcon Glyph="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" />
                                 <TextBlock x:Name="SettingsRailButtonLabel" Text="设置" FontSize="10" FontWeight="SemiBold"
                                            HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1" />

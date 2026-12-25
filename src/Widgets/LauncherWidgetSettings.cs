@@ -20,6 +20,10 @@ internal sealed class LauncherWidgetSettings
     public int RefreshMinutes { get; set; } = 10;
     public Dictionary<string, bool> PluginWidgets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, WidgetCardPosition> Positions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, WidgetCardPosition> ModernPositions { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    internal Dictionary<string, WidgetCardPosition> PositionsFor(bool modernHome) =>
+        modernHome ? ModernPositions : Positions;
 
     public bool IsPluginWidgetEnabled(string key) =>
         string.IsNullOrWhiteSpace(key) || !PluginWidgets.TryGetValue(key, out bool enabled) || enabled;
@@ -109,22 +113,6 @@ internal static class LauncherWidgetSettingsStore
             }
         }
 
-        var positions = new Dictionary<string, WidgetCardPosition>(StringComparer.OrdinalIgnoreCase);
-        if (source.Positions is not null)
-        {
-            foreach (var (key, value) in source.Positions)
-            {
-                if (string.IsNullOrWhiteSpace(key) || value is null)
-                    continue;
-                positions[key.Trim()] = new WidgetCardPosition
-                {
-                    Custom = value.Custom,
-                    XRatio = Math.Clamp(value.XRatio, 0, 1),
-                    YRatio = Math.Clamp(value.YRatio, 0, 1),
-                };
-            }
-        }
-
         return new LauncherWidgetSettings
         {
             LockLayout = source.LockLayout,
@@ -133,8 +121,27 @@ internal static class LauncherWidgetSettingsStore
             GpuOverride = (source.GpuOverride ?? string.Empty).Trim(),
             RefreshMinutes = source.RefreshMinutes <= 0 ? 10 : Math.Clamp(source.RefreshMinutes, 2, 60),
             PluginWidgets = pluginWidgets,
-            Positions = positions,
+            Positions = NormalizePositions(source.Positions),
+            ModernPositions = NormalizePositions(source.ModernPositions),
         };
+    }
+
+    private static Dictionary<string, WidgetCardPosition> NormalizePositions(Dictionary<string, WidgetCardPosition>? source)
+    {
+        var positions = new Dictionary<string, WidgetCardPosition>(StringComparer.OrdinalIgnoreCase);
+        if (source is null) return positions;
+        foreach (var (key, value) in source)
+        {
+            if (string.IsNullOrWhiteSpace(key) || value is null)
+                continue;
+            positions[key.Trim()] = new WidgetCardPosition
+            {
+                Custom = value.Custom,
+                XRatio = Math.Clamp(value.XRatio, 0, 1),
+                YRatio = Math.Clamp(value.YRatio, 0, 1),
+            };
+        }
+        return positions;
     }
 
     private static bool IsPathError(Exception error) => error is IOException or UnauthorizedAccessException

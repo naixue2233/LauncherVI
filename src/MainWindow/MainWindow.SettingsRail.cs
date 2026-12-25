@@ -36,6 +36,9 @@ public sealed partial class MainWindow
     private SolidColorBrush? _settingsRailSurfaceBrush;
     private AcrylicBrush? _settingsRailAcrylic;
     private string _renderedRailKey = string.Empty;
+    private double _renderedRailWidth = -1;
+    private readonly Dictionary<Button, RailRow> _railRows = new();
+    private sealed record RailRow(StackPanel Stack, TextBlock Label, Border Marker, long PointerToken, long FocusToken);
 
     /// <summary>
     /// The cloud archive and the remote adapter manifest are fixed read-only sources:
@@ -129,13 +132,13 @@ public sealed partial class MainWindow
 
     private void ApplySettingsRail(bool reconcileDismissFocus = true)
     {
-        bool enabled = _appearance.EnableSettingsRail;
+        bool enabled = _appearance.ShowSettingsRail;
         UpdateSettingsRailSurface();
 
         // Read directly from Root.Resources (updated synchronously in ApplyAppearance) rather than
         // PreferencesPane.Resources, which defers palette updates while the settings pane is closed.
         var lineBrush = (Brush)Root.Resources["LineBrush"];
-        var railForeground = (Brush)(_highContrast ? Root.Resources["TextBrush"] : Root.Resources["MutedBrush"]);
+        var railForeground = (Brush)Root.Resources[_highContrast || _appearance.ModernHome ? "TextBrush" : "MutedBrush"];
         var focusPrimary = (Brush)Root.Resources["FocusBrush"];
         var focusSecondary = (Brush)(_highContrast ? Root.Resources["FocusHaloBrush"] : Root.Resources["BadgeBrush"]);
 
@@ -155,10 +158,18 @@ public sealed partial class MainWindow
         if (!string.Equals(_renderedRailKey, railKey, StringComparison.Ordinal))
         {
             _renderedRailKey = railKey;
+            _renderedRailWidth = -1;
             foreach (var child in SettingsRailItems.Children)
             {
                 if (child is Button existingButton)
+                {
                     _mainFocusFrost.Detach(existingButton);
+                    if (_railRows.Remove(existingButton, out var row))
+                    {
+                        existingButton.UnregisterPropertyChangedCallback(Button.IsPointerOverProperty, row.PointerToken);
+                        existingButton.UnregisterPropertyChangedCallback(UIElement.FocusStateProperty, row.FocusToken);
+                    }
+                }
             }
             SettingsRailItems.Children.Clear();
 
@@ -198,11 +209,11 @@ public sealed partial class MainWindow
                     stack.Children.Add(new FontIcon
                     {
                         Glyph = page.Glyph,
-                        FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                        FontFamily = _iconFontFamily,
                         FontSize = 16,
                         HorizontalAlignment = HorizontalAlignment.Center
                     });
-                    stack.Children.Add(new TextBlock
+                    var caption = new TextBlock
                     {
                         Text = label,
                         FontSize = 10,
@@ -212,7 +223,8 @@ public sealed partial class MainWindow
                         TextTrimming = TextTrimming.CharacterEllipsis,
                         MaxLines = 1,
                         MaxWidth = 58
-                    });
+                    };
+                    stack.Children.Add(caption);
                     var button = new Button
                     {
                         Width = 62,
@@ -233,8 +245,7 @@ public sealed partial class MainWindow
                     AutomationProperties.SetName(button, label);
                     AutomationProperties.SetAutomationId(button, $"SettingsRail_{page.Id}");
                     ToolTipService.SetToolTip(button, label);
-                    // 侧栏按钮是代码建的，写死的 10 也要跟着窗口风格走（Win10 档直角）。
-                    LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, new CornerRadius(10));
+                    RegisterRailRow(button, stack, caption);
                     _mainFocusFrost.Attach(button);
                     SettingsRailItems.Children.Add(button);
                 }
@@ -257,6 +268,7 @@ public sealed partial class MainWindow
             }
         }
 
+        UpdateModernRailLayout();
         if (reconcileDismissFocus && PreferencesPane.IsOpen)
             PreferencesPane.SetDismissFocus(enabled ? SettingsRailButton : SettingsButton);
 
@@ -266,6 +278,63 @@ public sealed partial class MainWindow
         UpdateFocusTargets();
         // Fixed cloud sources refresh once per launch (see StartCloudArchiveRefresh).
         StartCloudArchiveRefresh();
+    }
+
+    // Keep references to the original content, since LauncherFocusFrost wraps it on attach.
+    private void RegisterRailRow(Button button, StackPanel stack, TextBlock label)
+    {
+        var marker = new Border
+        {
+            Width = 3,
+            Height = 16,
+            Background = (Brush)Root.Resources["RailButtonHoverForegroundBrush"],
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+            Opacity = 0
+        };
+        LauncherCornerStyle.Apply(marker, Border.CornerRadiusProperty, new CornerRadius(1.5));
+        stack.Children.Insert(0, marker);
+        // A shortcut opens a separate pane. No category is selected while the home page is visible.
+        void SyncMarker(DependencyObject sender, DependencyProperty _)
+        {
+            var target = (Button)sender;
+            marker.Opacity = target.IsPointerOver || target.FocusState == FocusState.Keyboard ? 1 : 0;
+        }
+        _railRows.Add(button, new RailRow(stack, label, marker,
+            button.RegisterPropertyChangedCallback(Button.IsPointerOverProperty, SyncMarker),
+            button.RegisterPropertyChangedCallback(UIElement.FocusStateProperty, SyncMarker)));
+    }
+
+    private void UpdateModernRailLayout()
+    {
+        if (!_appearance.ShowSettingsRail || _renderedRailWidth == SettingsRailWidth)
+            return;
+
+        // The footer is wrapped by the focus presenter before the first Loaded event.
+        // Its label's visual parent can still be null on a cold start.
+        if (!_railRows.ContainsKey(SettingsRailButton))
+            RegisterRailRow(SettingsRailButton, SettingsRailButtonContent, SettingsRailButtonLabel);
+
+        // Crossing the compact breakpoint must preserve the focused button and scroll position.
+        _renderedRailWidth = SettingsRailWidth;
+        bool modern = _appearance.ModernHome;
+        bool compact = modern && ModernRailCompact;
+        double width = modern ? SettingsRailWidth - 14 : 62;
+        foreach (var (button, row) in _railRows)
+        {
+            button.Width = width;
+            button.Height = modern ? 36 : 48;
+            LauncherCornerStyle.Apply(button, Control.CornerRadiusProperty, new CornerRadius(modern ? 7 : 10));
+            row.Marker.Visibility = modern ? Visibility.Visible : Visibility.Collapsed;
+            row.Stack.Orientation = modern ? Orientation.Horizontal : Orientation.Vertical;
+            row.Stack.Width = modern ? width : double.NaN;
+            row.Stack.Spacing = modern ? 9 : 2;
+            row.Label.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            row.Label.VerticalAlignment = VerticalAlignment.Center;
+            row.Label.FontSize = modern ? 13 : 10;
+            row.Label.FontWeight = modern ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.SemiBold;
+            row.Label.MaxWidth = modern && !compact ? width - 42 : 58;
+        }
     }
 
     private void SettingsRailButton_Click(object sender, RoutedEventArgs args)

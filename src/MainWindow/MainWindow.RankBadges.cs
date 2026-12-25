@@ -99,8 +99,8 @@ public sealed partial class MainWindow
         double unit = _text.Language == "en" ? 90 : 42;
         double badgeRoom = Math.Min(3, _nicknameRankBadges.Length) * unit;
         bool stack = hasBadges && availableWidth < 166 + badgeRoom;
-        GreetingText.FontSize = compact ? 31 : 36;
-        NicknameText.FontSize = compact ? 37 : 44;
+        GreetingText.FontSize = _appearance.ModernHome ? 15 : compact ? 31 : 36;
+        NicknameText.FontSize = _appearance.ModernHome ? 21 : compact ? 37 : 44;
 
         // Leave room for at least a full badge next to the name. At very
         // narrow widths, wrap the whole group to the next line instead.

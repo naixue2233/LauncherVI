@@ -27,6 +27,11 @@ internal sealed record LauncherAppearanceSettings(AppearanceTheme Theme, Appeara
     bool EnableSettingsRail, string[] PinnedSettingsPages, string? LauncherAccentId, bool RememberWindowBounds = true)
 {
     public string? SelectedKeySoundPackId { get; init; }
+    public bool ModernHome { get; init; }
+    // The modern home always shows the rail. Keep the classic preference intact.
+    [JsonIgnore]
+    public bool ShowSettingsRail => ModernHome || EnableSettingsRail;
+
     internal ThemeSoundSelection KeySound => new(SelectedKeySoundProfileId, SelectedKeySoundPackId);
     internal LauncherAppearanceSettings WithKeySound(ThemeSoundSelection sound) =>
         this with { SelectedKeySoundProfileId = sound.ProfileId, SelectedKeySoundPackId = sound.PackId };
@@ -115,6 +120,7 @@ internal static class LauncherAppearanceFile
         // Absent uses the built-in set. An explicit null is how the Off option is persisted.
         public string? SelectedKeySoundProfileId { get; init; } = LauncherThemeDefaults.SoundProfileId;
         public string? SelectedKeySoundPackId { get; init; }
+        public bool? ModernHome { get; init; }
     }
 
     internal static LauncherAppearanceSettings Load()
@@ -145,6 +151,7 @@ internal static class LauncherAppearanceFile
                 LauncherPalette.IsValidAccentPreset(stored.LauncherAccentId) ? stored.LauncherAccentId : defaults.LauncherAccentId,
                 stored.RememberWindowBounds ?? defaults.RememberWindowBounds)
             {
+                ModernHome = stored.ModernHome ?? defaults.ModernHome,
                 SelectedKeySoundPackId = stored.SelectedKeySoundProfileId is { Length: > 0 and <= 64 } &&
                     stored.SelectedKeySoundPackId is { Length: > 0 and <= 64 } packId ? packId : null
             };

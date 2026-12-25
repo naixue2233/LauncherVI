@@ -284,13 +284,13 @@ public sealed partial class SettingsPane : UserControl
         _focusFrost.Attach(ThemePackRemoveButton);
         _focusFrost.Attach(ThemePackOpenWorkshopButton);
         // 个性化页的控件与卡片顺序必须和 SettingsPane.xaml 一致：
-        // 主题色 → 外观模式 → 窗口风格 → 动态效果 → 材质 → UI 音效 → 主题包。
+        // 主题色 → 外观模式 → 现代布局 → 窗口风格 → 动态效果 → 材质 → UI 音效 → 主题包。
         // Up/Down 与 Tab 都直接读这两个数组，任何一处顺序变化都要同步另一处。
-        _appearanceFields = [ThemeColorComboBox, ThemeComboBox, WindowStyleComboBox, MotionEffectsComboBox, MaterialComboBox, ThemeKeySoundComboBox,
-            ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle,
+        _appearanceFields = [ThemeColorComboBox, ThemeComboBox, ModernHomeToggle, WindowStyleComboBox, MotionEffectsComboBox, MaterialComboBox, ThemeKeySoundComboBox,
+            ActiveThemePackComboBox, ThemeIntroToggle, ThemeColorOverrideToggle, ThemeLoadingToggle, ThemeStatusBarScaleSlider,
             ThemePackPreviewIntroButton, ThemePackPreviewLoadingButton, ThemePackInstallButton, ThemePackRemoveButton,
-            ThemePackOpenWorkshopButton, ThemeStatusBarScaleSlider];
-        _appearanceCards = [ThemeColorCard, ThemeCard, WindowStyleCard, MotionEffectsCard, MaterialCard, ThemeSoundCard, ThemePacksCard];
+            ThemePackOpenWorkshopButton];
+        _appearanceCards = [ThemeColorCard, ThemeCard, ModernHomeCard, WindowStyleCard, MotionEffectsCard, MaterialCard, ThemeSoundCard, ThemePacksCard];
         // 通用页的控件与卡片顺序与 GeneralSettingsContent 一致：
         // 语言 → 快捷栏 → 托盘行为 → 窗口比例 → 记住窗口位置 → 内存清理 → 界面缩放。
         _generalAppearanceFields = [LanguageSelector, SettingsRailToggle, TrayCloseComboBox, WindowRatioComboBox,
@@ -993,7 +993,8 @@ public sealed partial class SettingsPane : UserControl
         // 小组件页文案与动态插件小组件列表跟着词表重设。
         ApplyWidgetsLocalization();
         SettingsRailLabel.Text = _text("settingsRailLabel");
-        SettingsRailDescription.Text = _text("settingsRailDescription");
+        SettingsRailDescription.Text = _text(_appearance.ModernHome ? "settingsRailModernDescription" : "settingsRailDescription");
+        AutomationProperties.SetHelpText(SettingsRailToggle, SettingsRailDescription.Text);
         TrayCloseLabel.Text = _text("settingsTrayCloseLabel");
         TrayCloseOptionAsk.Content = _text("settingsTrayCloseAsk");
         TrayCloseOptionTray.Content = _text("settingsTrayCloseTray");
@@ -1046,6 +1047,8 @@ public sealed partial class SettingsPane : UserControl
     {
         ThemeColorLabel.Text = _text("appearanceAccountThemeColor");
         ThemeLabel.Text = _text("appearanceTheme");
+        ModernHomeLabel.Text = _text("appearanceModernHome");
+        ModernHomeDescription.Text = _text("appearanceModernHomeDescription");
         WindowStyleLabel.Text = _text("appearanceWindowStyle");
         MotionEffectsLabel.Text = _text("appearanceMotionEffects");
         MotionEffectsDescription.Text = _text("appearanceMotionEffectsDescription");
@@ -1057,6 +1060,8 @@ public sealed partial class SettingsPane : UserControl
         RememberWindowBoundsDescription.Text = WidgetText("settingsRememberWindowBoundsDescription", "下次启动时恢复上次关闭前的窗口尺寸与屏幕位置");
         AutomationProperties.SetLabeledBy(ThemeColorComboBox, ThemeColorLabel);
         AutomationProperties.SetLabeledBy(ThemeComboBox, ThemeLabel);
+        AutomationProperties.SetName(ModernHomeToggle, ModernHomeLabel.Text);
+        AutomationProperties.SetHelpText(ModernHomeToggle, ModernHomeDescription.Text);
         AutomationProperties.SetLabeledBy(WindowStyleComboBox, WindowStyleLabel);
         AutomationProperties.SetLabeledBy(MotionEffectsComboBox, MotionEffectsLabel);
         AutomationProperties.SetLabeledBy(MaterialComboBox, MaterialLabel);
@@ -1131,9 +1136,15 @@ public sealed partial class SettingsPane : UserControl
         RailWidgetsCheckBox, RailConnectionCheckBox, RailGameDirectoryCheckBox, RailLaunchParamsCheckBox, RailSavesCheckBox,
         RailPrecompileCheckBox, RailModsCheckBox, RailUpdatesCheckBox, RailWorkshopCheckBox, RailAboutCheckBox];
 
-    private void SettingsRailToggle_Toggled(object sender, RoutedEventArgs args)
+    private void ModernHomeToggle_Toggled(object sender, RoutedEventArgs args)
     {
         if (_appearanceReady)
+            Commit(_appearance with { ModernHome = ModernHomeToggle.IsOn });
+    }
+
+    private void SettingsRailToggle_Toggled(object sender, RoutedEventArgs args)
+    {
+        if (_appearanceReady && !_appearance.ModernHome)
             Commit(_appearance with { EnableSettingsRail = SettingsRailToggle.IsOn });
     }
 
@@ -1231,7 +1242,9 @@ public sealed partial class SettingsPane : UserControl
         };
         RememberWindowBoundsToggle.IsOn = _appearance.RememberWindowBounds;
         MemoryCleanupToggle.IsOn = LauncherRuntime.Settings.Launch.CleanMemoryBeforeGame;
-        SettingsRailToggle.IsOn = _appearance.EnableSettingsRail;
+        ModernHomeToggle.IsOn = _appearance.ModernHome;
+        SettingsRailToggle.IsEnabled = !_appearance.ModernHome;
+        SettingsRailToggle.IsOn = _appearance.ShowSettingsRail;
         SyncTrayCloseToggle();
         var pinned = _appearance.PinnedSettingsPages.ToHashSet(StringComparer.Ordinal);
         foreach (var pageCheckBox in SettingsRailPageCheckBoxes())

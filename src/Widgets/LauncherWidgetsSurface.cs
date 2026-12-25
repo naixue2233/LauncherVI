@@ -3,6 +3,7 @@ using LauncherVI.Engine;
 using LauncherVI.Plugins;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
@@ -22,7 +23,7 @@ namespace LauncherVI;
 /// <c>widgets.json</c>, and responsive width/position scaling from default 839×472 up to
 /// 1707×912+ maximized windows.
 /// </summary>
-internal sealed class LauncherWidgetsSurface : Grid
+internal sealed partial class LauncherWidgetsSurface : Grid
 {
     internal const string PlayabilityCardKey = "builtin/playability";
     internal const string FpsCardKey = "builtin/fps";
@@ -33,6 +34,8 @@ internal sealed class LauncherWidgetsSurface : Grid
     private const double CardGap = 12;
 
     private readonly Canvas _stage = new();
+    private bool _modernHome;
+    private double _dockHeight = BottomReserved;
     internal IEnumerable<FrameworkElement> Cards => _stage.Children.OfType<FrameworkElement>();
     private readonly Border _playabilityCard;
     private readonly Border _fpsCard;
@@ -130,6 +133,27 @@ internal sealed class LauncherWidgetsSurface : Grid
 
     public void RefreshContent() => RefreshContent(forceRebuild: false, refreshPlugins: true);
 
+    // The host refreshes content after setting the layout and palette together.
+    internal void SetModernHome(bool enabled)
+    {
+        if (_modernHome == enabled) return;
+        _modernHome = enabled;
+        SetModernViewport(enabled);
+        _playabilityBody.Spacing = enabled ? 11 : 8;
+        _fpsBody.Spacing = enabled ? 0 : 6;
+        _playabilityCard.MinHeight = _fpsCard.MinHeight = enabled ? ModernWidgetLayout.CardHeight : 0;
+        _playabilityCard.Padding = _fpsCard.Padding = enabled ? new Thickness(14) : new Thickness(14, 11, 14, 12);
+        _playabilityStructureKey = _fpsStructureKey = string.Empty;
+    }
+
+    // The host supplies the actual bottom dock height including its bottom margin.
+    internal void SetDockHeight(double height)
+    {
+        if (!double.IsFinite(height) || height <= 0 || Math.Abs(_dockHeight - height) < .5) return;
+        _dockHeight = height;
+        if (_modernHome) ApplyResponsiveLayout();
+    }
+
     public void RefreshPortWatch() => RefreshContent(forceRebuild: false, refreshPlugins: false);
 
     public void RefreshContent(bool forceRebuild, bool refreshPlugins = true)
@@ -154,7 +178,10 @@ internal sealed class LauncherWidgetsSurface : Grid
             layoutDirty = true;
 
         if (_settings.EnablePlayability)
+        {
             layoutDirty |= RenderPlayabilityCard(forceRebuild);
+            if (layoutDirty) LauncherCornerStyle.Sweep(_playabilityCard);
+        }
 
         bool fpsRebuilt = false;
         bool showFps = _settings.EnableFps && RenderFpsCard(forceRebuild, out fpsRebuilt);
@@ -196,7 +223,7 @@ internal sealed class LauncherWidgetsSurface : Grid
             return;
         }
 
-        _settings.Positions.Clear();
+        _settings.PositionsFor(_modernHome).Clear();
         LauncherWidgetSettingsStore.Save(_settings);
         LayoutReset?.Invoke();
         ApplyResponsiveLayout();
@@ -229,10 +256,15 @@ internal sealed class LauncherWidgetsSurface : Grid
             Padding = new Thickness(14, 11, 14, 12),
             Child = body,
         };
+        AutomationProperties.SetAutomationId(card, "HomeWidget/" + cardKey);
         ApplyCardBrushes(card);
         UpdateCardContextMenu(card);
 
-        card.SizeChanged += (_, _) => CardBoundsChanged?.Invoke();
+        card.SizeChanged += (_, _) =>
+        {
+            if (_modernHome) QueueModernLayout();
+            CardBoundsChanged?.Invoke();
+        };
         Point start = default;
         _ = new WidgetHoldGesture(card, card, _stage,
             source => !_settings.LockLayout && !IsInsideInteractiveControl(source, card),
@@ -294,6 +326,24 @@ internal sealed class LauncherWidgetsSurface : Grid
 
     private void SaveCardPosition(Border card, string cardKey)
     {
+        if (_modernHome)
+        {
+            double left = Canvas.GetLeft(card), top = Canvas.GetTop(card);
+            _settings.ModernPositions.TryGetValue(cardKey, out var previous);
+            _settings.ModernPositions[cardKey] = _modernLayout.Save(left, top, card.ActualHeight);
+            ApplyResponsiveLayout();
+            if (Math.Abs(Canvas.GetLeft(card) - left) > 1 || Math.Abs(Canvas.GetTop(card) - top) > 1)
+            {
+                // A drop onto an occupied card must not erase the last valid position.
+                if (previous is null) _settings.ModernPositions.Remove(cardKey);
+                else _settings.ModernPositions[cardKey] = previous;
+                ApplyResponsiveLayout();
+                return;
+            }
+            LauncherWidgetSettingsStore.Save(_settings);
+            return;
+        }
+
         double stageW = ActualWidth > 0 ? ActualWidth : 839;
         double stageH = ActualHeight > 0 ? ActualHeight : 472;
         double cardW = card.Width > 0 ? card.Width : 280;
@@ -342,13 +392,7 @@ internal sealed class LauncherWidgetsSurface : Grid
         _playabilityBody.Children.Clear();
 
         // Header row: icon + title + inline muted "· 4,980 人在看" right beside the title.
-        var headerRow = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 6,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        headerRow.Children.Add(MakeHeader("\uE9D2", PortWatchStrings.Pick(_language, "playabilityTitle")));
+        var header = MakeHeader("\uE9D2", PortWatchStrings.Pick(_language, "playabilityTitle"));
 
         if (hasLive)
         {
@@ -356,11 +400,26 @@ internal sealed class LauncherWidgetsSurface : Grid
                 CultureInfo.CurrentCulture,
                 PortWatchStrings.Pick(_language, "watchingFormat"),
                 snap.LiveViewers!.Value.ToString("N0", CultureInfo.CurrentCulture));
-            var liveBlock = MakeText(formatted, 11.5, "muted");
-            _playabilityLiveBlock = liveBlock;
-            headerRow.Children.Add(liveBlock);
+            _playabilityLiveBlock = MakeText(formatted, 11.5, "muted");
         }
 
+        if (_modernHome)
+        {
+            if (_playabilityLiveBlock is not null)
+                ToolTipService.SetToolTip(header, _playabilityLiveBlock);
+            _playabilityBody.Children.Add(header);
+            RenderModernPlayability(snap);
+            return true;
+        }
+
+        var headerRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        headerRow.Children.Add(header);
+        if (_playabilityLiveBlock is not null) headerRow.Children.Add(_playabilityLiveBlock);
         _playabilityBody.Children.Add(headerRow);
 
         if (snap.TopBuilds.Count == 0)
@@ -436,6 +495,7 @@ internal sealed class LauncherWidgetsSurface : Grid
         var sb = new System.Text.StringBuilder();
         sb.Append(_language).Append('|')
           .Append(hasLive ? '1' : '0').Append('|')
+          .Append(snap.UpdatedAt.HasValue ? '1' : '0').Append('|')
           .Append(snap.LastError.Length > 0 ? 'E' : 'O').Append('|')
           .Append(snap.TopBuilds.Count);
         foreach (var b in snap.TopBuilds)
@@ -525,31 +585,33 @@ internal sealed class LauncherWidgetsSurface : Grid
         string gpuOverride = _settings.GpuOverride;
         var snap = _getSnapshot();
 
-        if (snap.LabSamples is null && snap.AllBuilds.Count == 0 && snap.SiteStats is null)
-        {
-            if (_fpsBody.Children.Count > 0 || _fpsStructureKey.Length > 0)
-            {
-                _fpsBody.Children.Clear();
-                _fpsStructureKey = string.Empty;
-                rebuilt = true;
-            }
-            return false;
-        }
-
         RepoFpsEstimate? estimate = null;
-        foreach (var source in _fpsSources)
+        if (snap.LabSamples is not null || snap.AllBuilds.Count > 0 || snap.SiteStats is not null)
         {
-            var candidate = source.TryEstimate(selectedRepo, gpuOverride);
-            if (candidate is not null)
+            foreach (var source in _fpsSources)
             {
-                estimate = candidate;
-                if (candidate.HasData)
+                estimate = source.TryEstimate(selectedRepo, gpuOverride);
+                if (estimate is { HasData: true })
                     break;
             }
         }
 
         if (estimate is not { HasData: true })
         {
+            if (_modernHome)
+            {
+                string state = selectedRepo.Length == 0 ? "noRepoSelected" : EmptyState(snap);
+                string key = $"empty|{_language}|{state}";
+                if (forceRebuild || _fpsStructureKey != key)
+                {
+                    _fpsStructureKey = key;
+                    _fpsBody.Children.Clear();
+                    _fpsBody.Children.Add(MakeHeader("\uE950", PortWatchStrings.Pick(_language, "fpsTitle")));
+                    _fpsBody.Children.Add(ModernEmptyMessage(state));
+                    rebuilt = true;
+                }
+                return true;
+            }
             if (_fpsBody.Children.Count > 0 || _fpsStructureKey.Length > 0)
             {
                 _fpsBody.Children.Clear();
@@ -584,6 +646,16 @@ internal sealed class LauncherWidgetsSurface : Grid
         string repoLabel = selectedRepo.Length > 0
             ? selectedRepo
             : PortWatchStrings.Pick(_language, "noRepoSelected");
+        var metaParts = new List<string>();
+        if (estimate.TestersCount > 0)
+            metaParts.Add($"{estimate.TestersCount:N0} {PortWatchStrings.Pick(_language, "testers")}");
+        if (estimate.SampleCount > 0)
+            metaParts.Add($"{estimate.SampleCount:N0} {PortWatchStrings.Pick(_language, "samples")}");
+        if (_modernHome)
+        {
+            RenderModernFps(estimate, gpuLine, repoLabel, metaParts);
+            return true;
+        }
         _fpsBody.Children.Add(MakeText(repoLabel, 11.5, "muted", FontWeights.SemiBold));
 
         var metricRow = new StackPanel
@@ -605,11 +677,6 @@ internal sealed class LauncherWidgetsSurface : Grid
         if (gpuLine.Length > 0)
             _fpsBody.Children.Add(MakeText(gpuLine, 11.5, "text"));
 
-        var metaParts = new List<string>();
-        if (estimate.TestersCount > 0)
-            metaParts.Add($"{estimate.TestersCount:N0} {PortWatchStrings.Pick(_language, "testers")}");
-        if (estimate.SampleCount > 0)
-            metaParts.Add($"{estimate.SampleCount:N0} {PortWatchStrings.Pick(_language, "samples")}");
         if (metaParts.Count > 0)
             _fpsBody.Children.Add(MakeText(string.Join(" · ", metaParts), 11, "muted"));
 
@@ -777,6 +844,8 @@ internal sealed class LauncherWidgetsSurface : Grid
             node = c.Body;
         }
 
+        // Standard cards share the same baseline. Cover art and custom views own their sizing.
+        entry.Card.MinHeight = _modernHome && !c.HideHeader && c.CreateView is null ? ModernWidgetLayout.CardHeight : 0;
         if (widget != null && node != null && TryShowView(entry, widget, node))
             return;
         ReleaseView(entry);
@@ -831,6 +900,12 @@ internal sealed class LauncherWidgetsSurface : Grid
         double h = ActualHeight;
         if (w <= 0 || h <= 0)
             return;
+
+        if (_modernHome)
+        {
+            ApplyModernLayout(w, h);
+            return;
+        }
 
         if (double.IsNaN(_stage.Width) || Math.Abs(_stage.Width - w) > 0.01)
             _stage.Width = w;
@@ -944,6 +1019,11 @@ internal sealed class LauncherWidgetsSurface : Grid
 
     private Point ClampPosition(Border card, double x, double y)
     {
+        if (_modernHome)
+        {
+            var (left, top) = _modernLayout.Clamp(x, y, card.ActualHeight);
+            return new Point(left, top);
+        }
         double stageW = ActualWidth > 0 ? ActualWidth : 839;
         double stageH = ActualHeight > 0 ? ActualHeight : 472;
         double cardW = card.Width > 0 ? card.Width : 280;
@@ -958,21 +1038,21 @@ internal sealed class LauncherWidgetsSurface : Grid
 
     private FrameworkElement MakeHeader(string glyph, string title)
     {
-        var row = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 7,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
+        var row = new Grid { ColumnSpacing = 7, VerticalAlignment = VerticalAlignment.Center };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.Children.Add(new FontIcon
         {
             Glyph = glyph,
             FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
             FontSize = 13,
-            Foreground = ResolveBrush("accent"),
+            Foreground = ResolveBrush(_modernHome ? "muted" : "accent"),
             VerticalAlignment = VerticalAlignment.Center,
         });
-        row.Children.Add(MakeText(title, 13, "text", FontWeights.SemiBold));
+        var heading = MakeText(title, 13, "text", FontWeights.SemiBold);
+        Grid.SetColumn(heading, 1);
+        row.Children.Add(heading);
+        if (_modernHome) ToolTipService.SetToolTip(row, title);
         return row;
     }
 
@@ -993,7 +1073,7 @@ internal sealed class LauncherWidgetsSurface : Grid
         var fill = new Border
         {
             CornerRadius = new CornerRadius(radius),
-            Background = ResolveBrush("accent"),
+            Background = _modernHome ? ModernProgressBrush() : ResolveBrush("accent"),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
@@ -1017,6 +1097,9 @@ internal sealed class LauncherWidgetsSurface : Grid
     {
         var surface = _brush(ThemeBrushKeys.Surface);
         var line = _brush(ThemeBrushKeys.Line);
+        LauncherCornerStyle.Apply(card, Border.CornerRadiusProperty, new CornerRadius(_modernHome ? 14 : 10));
+        if (_modernHome && !_isHighContrast() && surface is SolidColorBrush material)
+            surface = ModernCardBrush(material.Color);
         if (!ReferenceEquals(card.Background, surface))
             card.Background = surface;
         if (!ReferenceEquals(card.BorderBrush, line))

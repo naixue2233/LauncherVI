@@ -126,7 +126,7 @@ public sealed partial class MainWindow
             else
             {
                 var settings = LauncherWidgetSettingsStore.Load();
-                settings.Positions.Clear();
+                settings.PositionsFor(_appearance.ModernHome).Clear();
                 LauncherWidgetSettingsStore.Save(settings);
                 RefreshDanmakuLayout();
             }
@@ -203,6 +203,8 @@ public sealed partial class MainWindow
             if (_widgetsSurface is null)
             {
                 _widgetsSurface = CreateBuiltInWidgetsSurface();
+                _widgetsSurface.SetModernHome(_appearance.ModernHome);
+                SyncWidgetDockHeight();
                 _widgetsSurface.LayoutReset += RefreshDanmakuLayout;
                 _widgetsSurface.CardBoundsChanged += QueueSyncOverlayGeometry;
             }

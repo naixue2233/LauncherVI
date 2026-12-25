@@ -1016,6 +1016,17 @@
                                         </local:LauncherComboBox>
                                     </Grid>
                                 </Border>
+                                <Border x:Name="ModernHomeCard" Style="{StaticResource AppearanceCardStyle}">
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock x:Name="ModernHomeLabel" Style="{StaticResource AppearanceLabelStyle}"/>
+                                            <TextBlock x:Name="ModernHomeDescription" Style="{StaticResource PreviewLocationValueStyle}"/>
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="ModernHomeToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0"
+                                                      Toggled="ModernHomeToggle_Toggled" AutomationProperties.AutomationId="ModernHomeToggle"/>
+                                    </Grid>
+                                </Border>
                                 <Border x:Name="WindowStyleCard" Style="{StaticResource AppearanceCardStyle}">
                                     <Grid ColumnSpacing="12">
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="168"/></Grid.ColumnDefinitions>
