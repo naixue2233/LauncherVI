@@ -18,6 +18,26 @@ public sealed partial class MainWindow
     private bool _greetingPresenceInFlight;
     private Storyboard? _greetingProfileTransition;
 
+    private void GreetingAvatarButton_SizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (args.NewSize.Height > 0 && args.NewSize.Height != args.PreviousSize.Height)
+            UpdateGreetingAvatarShape(LauncherCornerStyle.Rounded);
+    }
+
+    private void UpdateGreetingAvatarShape(bool rounded)
+    {
+        // WinUI clamps the two radii independently. Keep the end cap circular
+        // and the avatar concentric even when larger text raises the row height.
+        var button = GreetingAvatarButton;
+        double radius = Math.Max(button.MinHeight, button.ActualHeight) / 2;
+        ApplyDesignCornerRadius(button, Control.CornerRadiusProperty, radius, rounded);
+        double inset = Math.Max(0, radius - GreetingAvatar.Width / 2 - button.BorderThickness.Left);
+        GreetingAvatarContent.Margin = _appearance.ModernHome
+            ? new Thickness(inset, 4, 11, 4) : new Thickness(inset, 6, 14, 6);
+        // The square template has no visible frame. Align the picture with the greeting.
+        button.Margin = rounded ? default : new Thickness(-inset - button.BorderThickness.Left, 0, 0, 0);
+    }
+
     private void AvatarSampling_Loaded(object sender, RoutedEventArgs args)
     {
         if (Root.XamlRoot is not { } xamlRoot)

@@ -58,8 +58,7 @@ public sealed partial class MainWindow
         // 面板自己管内部元素（行、搜索框、下拉），原来写死 true，现在跟着窗口风格走。
         RepositoryPickerPanel.ApplyCornerStyle(rounded);
 
-        // ③ 元素级：把 XAML 里写死的角也拉平。头像不在这里列，交给遍历按它自己的 32 记住/还原，
-        //    否则「切回来是正圆」会变成「切回来是 7」。
+        // ③ 元素级：把 XAML 里写死的角也拉平。头像按钮由 SizeChanged 登记当前尺寸对应的圆角。
         _cornerRadiiSynced = 0;
         SyncCornerRadii(Root, rounded);
         SyncOpenPopupCornerRadii(rounded);

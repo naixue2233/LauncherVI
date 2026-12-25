@@ -374,7 +374,8 @@
                         </Grid.ColumnDefinitions>
                         <Button x:Name="GreetingAvatarButton" MinWidth="0" MinHeight="58" MaxWidth="360"
                                 Padding="0" Background="{StaticResource SurfaceBrush}"
-                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="32"
+                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                SizeChanged="GreetingAvatarButton_SizeChanged"
                                 Template="{StaticResource SolidSurfaceButtonTemplate}"
                                 HorizontalAlignment="Left" VerticalAlignment="Center"
                                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" RenderTransformOrigin="0.5,0.5"
@@ -386,7 +387,7 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
-                                <PersonPicture x:Name="GreetingAvatar" Width="44" Height="44" IsTabStop="False" IsHitTestVisible="False"
+                                <PersonPicture x:Name="GreetingAvatar" Width="44" Height="44" VerticalAlignment="Center" IsTabStop="False" IsHitTestVisible="False"
                                                AutomationProperties.AccessibilityView="Raw" />
                                 <Grid x:Name="GreetingSummary" Grid.Column="1" RowSpacing="2" VerticalAlignment="Center" MaxWidth="270">
                                     <Grid.RowDefinitions>

@@ -37,12 +37,10 @@ public sealed partial class MainWindow
         GreetingProfileRow.Margin = new Thickness(0, modern ? 9 : 15, 0, 0);
         NicknameBadgesPanel.VerticalAlignment = modern ? VerticalAlignment.Center : VerticalAlignment.Top;
         NicknameBadgesPanel.Margin = modern ? default : new Thickness(0, 4, 0, 0);
-        // The square template has no visible frame. Align the picture with the greeting in both layouts.
-        GreetingAvatarButton.Margin = rounded ? default : new Thickness(modern ? -6 : -9, 0, 0, 0);
         GreetingAvatarButton.MinHeight = modern ? 34 : 58;
-        GreetingAvatarContent.Margin = modern ? new Thickness(5, 4, 11, 4) : new Thickness(8, 6, 14, 6);
         GreetingAvatarContent.ColumnSpacing = modern ? 7 : 10;
         GreetingAvatar.Width = GreetingAvatar.Height = modern ? 24 : 44;
+        UpdateGreetingAvatarShape(rounded);
         GreetingUidText.FontSize = modern ? 12 : 14;
         GreetingUidText.Foreground = (Brush)Root.Resources[modern ? "TextBrush" : "GreetingAccentBrush"];
         GreetingSummary.ColumnSpacing = modern ? 10 : 0;
